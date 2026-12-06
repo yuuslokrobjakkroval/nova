@@ -11,9 +11,15 @@
     2. builds the installer with `cargo tauri build`, signed with the updater key
        (default %USERPROFILE%\.tauri\scaler.key); on failure the version change is undone;
     3. writes dist-release\<version>\ with the installer and latest.json;
-    4. commits "Release v<version>", tags v<version>, pushes both;
-    5. creates the GitHub release with both files and checks that the update address
+    4. commits "Release v<version>" (unless the version files were already committed),
+       tags v<version>, pushes both to this (private) repo;
+    5. creates the GitHub release with both files in the public releases repo named by
+       the update address in tauri.conf.json, and checks that the address
        (.../releases/latest/download/latest.json) now offers the new version.
+
+  The code repo is private, and GitHub answers 404 to anyone not logged in for a private
+  repo's files, so installed apps could not see updates there. The installers and
+  latest.json live in a separate public repo that holds nothing else.
 
   Installed copies of Scaler offer the update the next time they check.
 
@@ -63,7 +69,7 @@ $conf = Get-Content $confPath -Raw | ConvertFrom-Json
 $current = $conf.version
 $endpoint = $conf.plugins.updater.endpoints[0]
 if ($endpoint -notmatch 'github\.com/([^/]+)/([^/]+)/releases') { Fail "plugins.updater.endpoints[0] in tauri.conf.json is not a GitHub releases URL: $endpoint" }
-$repo = "$($Matches[1])/$($Matches[2])"
+$repo = "$($Matches[1])/$($Matches[2])"   # the public releases repo (not this code repo)
 
 # ---- checks ------------------------------------------------------------------------
 Step "Checking"
@@ -75,7 +81,8 @@ if (-not (Test-Path $KeyPath)) { Fail "no signing key at $KeyPath. Restore it fr
 
 $gh = $null
 if (-not $BuildOnly) {
-  if ([version]$Version -le [version]$current) { Fail "$Version is not newer than the current version $current" }
+  # Equal is fine when the version files were already set and committed (the tag checks below catch a real repeat).
+  if ([version]$Version -lt [version]$current) { Fail "$Version is older than the current version $current" }
   if (-not $Notes.Trim()) { Fail "add release notes (shown in the app's update card), e.g.  .\scripts\release.ps1 $Version `"Fixes the zoom on ultrawide screens`"" }
 
   $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
@@ -92,6 +99,11 @@ if (-not $BuildOnly) {
   if ([int]$behind -gt 0) { Fail "GitHub has $behind commit(s) you don't have. Run  git pull  first." }
   if (Git tag --list "v$Version") { Fail "tag v$Version already exists locally" }
   if (Git ls-remote --tags origin "refs/tags/v$Version") { Fail "tag v$Version already exists on GitHub" }
+  $vis = & $gh repo view $repo --json visibility -q .visibility 2>$null
+  if ($LASTEXITCODE -ne 0) { Fail "the releases repo github.com/$repo does not exist. Create it (public, with a README):`n  & `"$gh`" repo create $repo --public --add-readme" }
+  if ($vis -ne "PUBLIC") { Fail "github.com/$repo is $vis; it must be public or installed apps cannot see updates" }
+  & $gh release view "v$Version" --repo $repo *> $null
+  if ($LASTEXITCODE -eq 0) { Fail "github.com/$repo already has a release v$Version" }
   Write-Host "Releasing $current -> $Version to github.com/$repo"
 }
 
@@ -167,7 +179,7 @@ if ($BuildOnly) {
 # ---- git -------------------------------------------------------------------------------
 Step "Committing and tagging v$Version"
 Git add -- @versionFiles | Out-Null
-Git commit -q -m "Release v$Version" -m $Notes | Out-Null
+if (Git diff --cached --name-only) { Git commit -q -m "Release v$Version" -m $Notes | Out-Null }
 Git tag -a "v$Version" -m "Scaler $Version" -m $Notes | Out-Null
 if ((Invoke-Native { git.exe -C $root push -q origin main "refs/tags/v$Version" 2>&1 | Out-Null }) -ne 0) {
   Fail "git push failed. The release commit and tag exist locally; fix the problem, then run:`n  git push origin main v$Version`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --title `"Scaler $Version`" --notes `"$Notes`""
@@ -175,8 +187,8 @@ if ((Invoke-Native { git.exe -C $root push -q origin main "refs/tags/v$Version" 
 
 # ---- GitHub release -----------------------------------------------------------------------
 Step "Publishing the GitHub release"
-$body = "$Notes`n`n**Install:** download ``$($exe.Name)`` and run it, or use System → Updates in Scaler."
-if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Scaler $Version" --notes $body --verify-tag }) -ne 0) {
+$body = "$Notes`n`n**Install:** download ``$($exe.Name)`` and run it, or use System > Updates in Scaler."
+if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Scaler $Version" --notes $body }) -ne 0) {
   Fail "creating the release failed. The tag is pushed; run:`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --repo $repo --title `"Scaler $Version`" --notes `"$Notes`""
 }
 
