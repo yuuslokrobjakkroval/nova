@@ -38,6 +38,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { PlatformBadge } from "@/components/bits";
 import { LookSection } from "@/components/look-section";
 import { SettingsBody } from "@/components/settings-panel";
+import { ZoomLookPicker } from "@/components/pickers";
 import {
   MIN_ZOOM_S,
   addCutAt,
@@ -56,6 +57,7 @@ import {
   setCuts,
   setView,
   settingsChanged,
+  tiltAt,
   trimAt,
   undo,
   updateZoom,
@@ -136,7 +138,7 @@ export function EditPage() {
 /** Zoom depth, window shape and cursor offset are shared settings: automatic zooms follow them. */
 function useSettingsFollow() {
   const s = useStore((x) => x.settings);
-  const key = `${s.zoom_auto}|${s.window_aspect}|${s.cursor_offset}`;
+  const key = `${s.zoom_auto}|${s.window_aspect}|${s.cursor_offset}|${s.zoom_look}`;
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);
@@ -317,6 +319,7 @@ function Preview() {
   useStore((s) => s.settings.window_aspect);
 
   const boxRef = useRef<HTMLDivElement>(null);
+  const fgRef = useRef<HTMLDivElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
   const ringRef = useRef<HTMLCanvasElement>(null);
   const blurRef = useRef<HTMLCanvasElement>(null);
@@ -342,8 +345,8 @@ function Preview() {
   const whole = !playing && zoomSel !== null;
   const [wholeW, wholeH] = fit(fw, fh, srcAspect);
 
-  const live = useRef({ fw, fh, whole, wholeW, wholeH, rings: look.click_rings, blur: look.backdrop === "blur" });
-  live.current = { fw, fh, whole, wholeW, wholeH, rings: look.click_rings, blur: look.backdrop === "blur" };
+  const live = useRef({ fw, fh, whole, wholeW, wholeH, aspect, rings: look.click_rings, blur: look.backdrop === "blur", lean: look.zoom_look === "3d" });
+  live.current = { fw, fh, whole, wholeW, wholeH, aspect, rings: look.click_rings, blur: look.backdrop === "blur", lean: look.zoom_look === "3d" };
 
   useEffect(() => {
     video = vidRef.current;
@@ -384,6 +387,16 @@ function Preview() {
       } else {
         const [cx, cy, cw, ch] = camAt(st.cams, t);
         Object.assign(v.style, { left: `${(-cx / cw) * L.fw}px`, top: `${(-cy / ch) * L.fh}px`, width: `${L.fw / cw}px`, height: `${L.fh / ch}px` });
+      }
+
+      // 3D zoom: lean the recording toward where the camera looks (render.rs does the same).
+      const fg = fgRef.current;
+      if (fg) {
+        const tl = L.lean && !L.whole ? tiltAt(camAt(st.cams, t), L.aspect, d) : null;
+        fg.style.transform =
+          tl && tl.amount > 0.001
+            ? `scale(${1 - 0.05 * tl.amount}) perspective(${1.8 * Math.max(L.fw, L.fh)}px) rotateX(${tl.rx}deg) rotateY(${-tl.ry}deg)`
+            : "";
       }
 
       const rc = ringRef.current;
@@ -427,6 +440,7 @@ function Preview() {
       <div className="relative overflow-hidden rounded-md shadow-2xl ring-1 ring-white/10" style={{ width: W, height: H, background: backdropCss(look.backdrop) }}>
         {look.backdrop === "blur" && <canvas ref={blurRef} width={48} height={27} className="absolute inset-0 size-full scale-110 blur-xl brightness-75" />}
         <div
+          ref={fgRef}
           className="absolute overflow-hidden bg-black"
           style={{ left: (W - fw) / 2, top: (H - fh) / 2, width: fw, height: fh, borderRadius: radius, boxShadow: shadow }}
         >
@@ -622,6 +636,7 @@ function EditTab() {
   const manual = useEditor((s) => s.manual);
   const zoomAuto = useStore((s) => s.settings.zoom_auto);
   const windowAspect = useStore((s) => s.settings.window_aspect);
+  const off = useStore((s) => s.settings.zoom_look === "off");
   const set = useStore((s) => s.setSettings);
 
   const z = selected?.kind === "zoom" ? zooms[selected.i] : undefined;
@@ -704,6 +719,8 @@ function EditTab() {
           )
         }
       >
+        <ZoomLookPicker />
+        <div className={cn("space-y-3", off && "pointer-events-none opacity-50")}>
         <p className="text-xs text-muted-foreground">
           {!data.has_cursor
             ? "No cursor log for this recording, so no automatic zooms. Add them by hand."
@@ -737,6 +754,7 @@ function EditTab() {
         <Button variant="outline" size="sm" className="w-full" onClick={() => addZoomAt(useEditor.getState().time)}>
           <ZoomIn /> Add zoom at playhead
         </Button>
+        </div>
       </Card>
 
       <Card title="Trim and cut">
@@ -1027,6 +1045,7 @@ function ZoomLane({ pps, timeAt }: { pps: number; timeAt: (x: number) => number 
   const zooms = useEditor((s) => s.zooms);
   const selected = useEditor((s) => s.selected);
   const duration = useEditor((s) => s.data!.duration);
+  const off = useStore((s) => s.settings.zoom_look === "off");
 
   const grab = (e: React.PointerEvent, i: number, mode: "move" | "l" | "r") => {
     useEditor.setState({ selected: { kind: "zoom", i } });
@@ -1053,7 +1072,8 @@ function ZoomLane({ pps, timeAt }: { pps: number; timeAt: (x: number) => number 
 
   return (
     <div
-      className="absolute inset-x-0 border-t border-border/50"
+      className={cn("absolute inset-x-0 border-t border-border/50", off && "opacity-40 grayscale")}
+      title={off ? "Zoom is off: exports show the whole recording" : undefined}
       style={{ top: LANES.ruler, height: LANES.zoom }}
       onPointerDown={(e) => e.target === e.currentTarget && (useEditor.setState({ selected: null }), seek(timeAt(e.clientX)))}
       onDoubleClick={(e) => e.target === e.currentTarget && addZoomAt(timeAt(e.clientX))}

@@ -7,6 +7,10 @@ edition.workspace = true
 [dependencies]
 fast_image_resize = { version = "6.2.0", features = ["rayon"] }
 rayon = "1.12.0"
+# DeepFilterNet3 noise suppression, the model built in (MIT/Apache-2.0; pure Rust, CPU).
+deep-filter-rt = "0.2.0"
+ndarray = "0.17"
+realfft = "3.1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

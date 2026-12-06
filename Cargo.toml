@@ -25,3 +25,25 @@ opt-level = 3
 
 [profile.dev.package.fast_image_resize]
 opt-level = 3
+
+# The voice model runs about ten times slower unoptimised.
+[profile.dev.package.deep-filter-rt]
+opt-level = 3
+
+[profile.dev.package.tract-core]
+opt-level = 3
+
+[profile.dev.package.tract-linalg]
+opt-level = 3
+
+[profile.dev.package.tract-pulse]
+opt-level = 3
+
+[profile.dev.package.ndarray]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3

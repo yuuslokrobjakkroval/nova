@@ -113,10 +113,31 @@ function zoomSettings() {
   return { window_aspect: Number(s.window_aspect) || 1, zoom_in: Number(s.zoom_auto) || 1.8, offset_s: Number(s.cursor_offset) || 0 };
 }
 
+/** The auto-zoom is turned off: the whole recording all the time. */
+export function zoomOff(): boolean {
+  return useStore.getState().settings.zoom_look === "off";
+}
+
 /** Width / height of the recording's box in the preview (same rule as pipeline.rs render_frame). */
 export function viewAspect(view: View, d: EditorData): number {
   if (view === "16:9") return (d.width & ~1) / (d.height & ~1);
-  return Math.min(16 / 9, Math.max(9 / 16, zoomSettings().window_aspect));
+  const a = zoomOff() ? d.width / d.height : zoomSettings().window_aspect;
+  return Math.min(16 / 9, Math.max(9 / 16, a));
+}
+
+/** The 3D lean for a camera rect (normalised), the same sum as zoom.rs `tilt`: degrees about
+ * x (positive: the bottom comes closer) and y (positive: the right side comes closer). */
+export function tiltAt(cam: [number, number, number, number], aspect: number, d: EditorData): { rx: number; ry: number; amount: number } {
+  const srcAspect = d.width / d.height;
+  const fullW = aspect < srcAspect ? aspect / srcAspect : 1;
+  const z = fullW / Math.max(cam[2], 1e-3);
+  const p = Math.min(1, Math.max(0, (z - 1) / 0.6));
+  const amount = p * p * (3 - 2 * p);
+  if (amount <= 0) return { rx: 0, ry: 0, amount: 0 };
+  const clamp = (v: number) => Math.min(1, Math.max(-1, v));
+  const nx = clamp((cam[0] + cam[2] / 2 - 0.5) / 0.3);
+  const ny = clamp((cam[1] + cam[3] / 2 - 0.5) / 0.3);
+  return { ry: 9 * nx * amount, rx: Math.min(9.5, Math.max(-6, 3.5 + 6 * ny)) * amount, amount };
 }
 
 export function camAt(cams: EditorStore["cams"], t: number): [number, number, number, number] {
@@ -224,7 +245,7 @@ export function refreshCamera(now = false) {
       const cams = await invoke<EditorStore["cams"]>("editor_camera", {
         path: data.path,
         zoom: zoomSettings(),
-        zooms,
+        zooms: zoomOff() ? [] : zooms,
         aspect: viewAspect(view, data),
         width: data.width & ~1,
         height: data.height & ~1,

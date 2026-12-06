@@ -46,8 +46,9 @@ camera applied, so you see the result before exporting, in 9:16 or 16:9. The tim
 to move, drag the edges to resize, double-click or Z to add, Delete to remove), a cut lane (drag to cut a part
 out; X cuts 1 s, `[` and `]` trim to the playhead) and the audio waveform; Ctrl + wheel zooms it, Ctrl+Z undoes.
 Select a zoom while paused to see the whole recording with the zoom's box: drag it to aim, scroll on it for
-depth, or let it follow the cursor. The inspector has the zoom details, the Look settings and the export
-settings. Edits are saved next to the recording as `<name>.scaler.json`, and every export of that recording
+depth, or let it follow the cursor. Zoom can be Off, 2D or 3D (leaning toward the action, in perspective).
+The inspector has the zoom details, the Look settings and the export settings, including the voice: noise
+suppression (None, Standard, or AI with DeepFilterNet) and echo cancellation. Edits are saved next to the recording as `<name>.scaler.json`, and every export of that recording
 (editor, queue, watch folder, CLI) uses them. Recordings the webview cannot play (HEVC) get a small H.264
 preview copy in the app cache first.
 
@@ -139,6 +140,9 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 | `--padding 0.05 --corners 0.025 --shadow 0.6` | Space around the recording (fraction of the short side), rounded corners, soft drop shadow |
 | `--click-rings` | A ring grows where each click happened (auto-zoom) |
 | `--style-all` | Give YouTube and Discord the same look and auto-zoom; otherwise they are the plain recording, scaled |
+| `--zoom-style 3d` | How the auto-zoom looks: `2d` (default, straight in), `3d` (the recording leans a little toward where you click, in perspective, and lies flat again when zoomed out) or `off` (never zoom, the whole screen) |
+| `--noise ai` | Noise suppression on the voice: `standard` (default, FFmpeg filters), `ai` (DeepFilterNet3, built in, runs on the CPU: keyboard, fans, traffic, not only steady hiss) or `off` |
+| `--no-echo-cancel` | Keep the speaker echo on the microphone (see below) |
 | `--force` | Overwrite existing outputs (`run` refuses, `batch` skips recordings that are already done) |
 | `--dry-run` | Print the ffmpeg graphs and commands |
 
@@ -152,8 +156,16 @@ running and processes each recording once OBS has finished writing it (size stab
 | `youtube` | Keeps aspect; sub-1440p landscape is lifted to 1440p (YouTube then uses VP9/AV1); CQ 18 |
 | `discord` | Bitrate chosen to fit `--discord-mb` (default 10); resolution drops to 720p/480p at low bitrates. Refuses videos too long to look watchable. |
 
-Audio for every preset: high-pass 80 Hz → FFT denoise → two-pass loudnorm to −14 LUFS / −1.5 dBTP → 48 kHz.
-Disable the cleanup with `--no-audio-clean`; choose an OBS track with `--audio-track N`.
+Audio for every preset: echo cancellation → noise suppression → high-pass 80 Hz (+ mains hum notches when
+it hears hum) → two-pass loudnorm to −14 LUFS / −1.5 dBTP → 48 kHz. Disable the cleanup with
+`--no-audio-clean` (or `--noise off`); choose an OBS track with `--audio-track N`.
+
+Echo cancellation works on recordings from Scaler's own recorder, which keep the system sound on a track of
+its own: that is exactly what the speakers played, so `voice.rs` finds how late it reaches the microphone
+(phase-transform cross-correlation) and subtracts what the room did to it with a partitioned-block
+frequency-domain adaptive filter (two filters, so talking over the sound never throws the output off). With
+headphones there is no echo to find and nothing is done. DeepFilterNet3 comes from
+[deep-filter-rt](https://crates.io/crates/deep-filter-rt) (MIT/Apache-2.0, the model built in).
 
 ### Privacy of the cursor log
 
@@ -164,7 +176,10 @@ Disable the cleanup with `--no-audio-clean`; choose an OBS track with `--audio-t
 FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click rings → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
 Every TikTok export goes through this compositor (also `fit` and `crop`), which is ~3× faster than the equivalent FFmpeg filter graph; YouTube and Discord do with `--style-all`.
 
-The zoom rules, easing (cubic-bezier 0.45, 0, 0.25, 1) and gradients come from Iitz (MIT, same author).
+The zoom rules and gradients come from Iitz (MIT, same author). A zoom starts at the click and is in 0.45 s
+later (cubic-bezier 0.3, 0.45, 0.15, 1: moving at once, landing softly); the scale changes evenly to the eye (log
+space) while the view glides to the click, and it eases back out over 0.6 s. With `3d` the compositor draws the
+recording as a perspective quad (shadow and rings lean with it); it only costs time on zoomed frames.
 
 ## How parts and chapters are chosen
 
@@ -196,6 +211,7 @@ crates/
   scaler-core/     engine library (shared by CLI, server, apps)
     probe.rs       ffprobe -> MediaInfo
     audio.rs       cleanup + two-pass loudnorm
+    voice.rs       echo cancellation, DeepFilterNet noise suppression
     cuts.rs        silence ∩ freeze detection, cut plan, time mapping
     captions.rs    whisper-cli, word grouping, SRT / styled ASS
     cursor.rs      cursor log format (shared with the tracker)

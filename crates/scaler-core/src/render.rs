@@ -16,8 +16,9 @@ use crate::cancel;
 use crate::error::{Error, Result};
 use crate::ffmpeg;
 pub use crate::style::Layout;
-use crate::style::{self, Style};
-use crate::zoom::{CameraRect, Ring};
+use crate::style::{self, Style, ZoomLook};
+use crate::zoom::{self, CameraRect, Perspective, Ring, Tilt};
+use rayon::prelude::*;
 
 /// The vertical (TikTok) frame.
 pub const OUT_W: u32 = 1080;
@@ -115,6 +116,10 @@ struct PlaneSpec {
     radius: usize,
     /// Blurred screen only: how much to darken each pixel for the shadow.
     shadow: Option<Vec<u8>>,
+    /// 3D zoom: the static backdrop without the shadow, and the shadow on its own, to lean
+    /// it with the recording.
+    plain_backdrop: Option<Vec<u8>>,
+    shadow_map: Option<Vec<u8>>,
 }
 
 fn darken(v: u8, f: u8, chroma: bool) -> u8 {
@@ -130,12 +135,12 @@ impl PlaneSpec {
         if self.chroma { (128.0 + (v as f32 - 128.0) * 0.85) as u8 } else { v.saturating_sub(20).max(16) }
     }
 
-    fn compose(&self, work: &mut PlaneWork, src: &[u8], cam: Rect4, out: &mut [u8]) -> Result<()> {
+    fn compose(&self, work: &mut PlaneWork, src: &[u8], cam: Rect4, tilt: Option<Tilt>, out: &mut [u8]) -> Result<()> {
         let (ow, oh) = self.out;
         let (fx, fy, fw, fh) = self.fg;
-        if (fx, fy, fw, fh) != (0, 0, ow, oh) {
+        if (fx, fy, fw, fh) != (0, 0, ow, oh) || tilt.is_some() {
             match &self.backdrop {
-                Some(p) => out.copy_from_slice(p),
+                Some(p) => out.copy_from_slice(if tilt.is_some() { self.plain_backdrop.as_ref().unwrap_or(p) } else { p }),
                 None => {
                     let (bw, bh) = self.bg_small;
                     work.small.resize(bw * bh, 0);
@@ -144,7 +149,7 @@ impl PlaneSpec {
                     for i in 0..work.small.len() {
                         work.small[i] = self.tone(work.small[i]);
                     }
-                    if fw == ow && self.radius == 0 && self.shadow.is_none() {
+                    if fw == ow && self.radius == 0 && self.shadow.is_none() && tilt.is_none() {
                         // Only the bands above and below show: resize just those rows.
                         let k = bh as f64 / oh as f64;
                         let (top, rest) = out.split_at_mut(fy * ow);
@@ -157,7 +162,7 @@ impl PlaneSpec {
                         }
                     } else {
                         resize_plane(&mut work.rz, &work.small, (bw, bh), (0.0, 0.0, bw as f64, bh as f64), out, (ow, oh), BILINEAR)?;
-                        if let Some(m) = &self.shadow {
+                        if let Some(m) = self.shadow.as_ref().filter(|_| tilt.is_none()) {
                             for (v, &f) in out.iter_mut().zip(m) {
                                 if f > 0 {
                                     *v = darken(*v, f, self.chroma);
@@ -167,6 +172,13 @@ impl PlaneSpec {
                     }
                 }
             }
+        }
+
+        if let Some(t) = tilt {
+            work.fg.resize(fw * fh, 0);
+            resize_plane(&mut work.rz, src, self.src, cam, &mut work.fg, (fw, fh), LANCZOS)?;
+            self.lean(&work.fg, t, out);
+            return Ok(());
         }
 
         let (sw, sh) = self.src;
@@ -209,6 +221,106 @@ impl PlaneSpec {
     }
 }
 
+impl PlaneSpec {
+    /// The perspective for this plane, and the recording's centre in it.
+    fn perspective(&self, t: Tilt) -> (Perspective, f64, f64) {
+        let (fx, fy, fw, fh) = self.fg;
+        (Perspective::new(t, fw.max(fh) as f64), fx as f64 + fw as f64 / 2.0, fy as f64 + fh as f64 / 2.0)
+    }
+
+    /// Draws the recording `fg` (already scaled to the flat view's size) leaning by `t`,
+    /// with its shadow, round corners and smooth edges.
+    fn lean(&self, fg: &[u8], t: Tilt, out: &mut [u8]) {
+        let (ow, oh) = self.out;
+        let (_, _, fw, fh) = self.fg;
+        let (p, ccx, ccy) = self.perspective(t);
+        let (hw, hh) = (fw as f64 / 2.0, fh as f64 / 2.0);
+        // Where the leaning recording lands, plus room for the shadow.
+        let corners = [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)].map(|(x, y)| p.forward(x, y));
+        let margin = if self.shadow_map.is_some() { 0.06 * ow.min(oh) as f64 } else { 1.0 };
+        let x0 = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min) + ccx - margin).floor().max(0.0) as usize;
+        let x1 = ((corners.iter().map(|c| c.0).fold(f64::MIN, f64::max) + ccx + margin).ceil() as usize).min(ow);
+        let y0 = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min) + ccy - margin).floor().max(0.0) as usize;
+        let y1 = ((corners.iter().map(|c| c.1).fold(f64::MIN, f64::max) + ccy + 1.5 * margin).ceil() as usize).min(oh);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let r = (self.radius as f64).min(hw).min(hh);
+        let (fwf, fhf) = (fw as f64, fh as f64);
+        let chroma = self.chroma;
+        let m = p.inv;
+        let shadow = self.shadow_map.as_deref();
+        out[y0 * ow..y1 * ow].par_chunks_mut(ow).enumerate().for_each(|(k, row)| {
+            let y = (y0 + k) as f64 + 0.5 - ccy;
+            // back() is linear in x before the divide: step it along the row.
+            let x = x0 as f64 + 0.5 - ccx;
+            let (nu, nv, nw) = (m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5], m[6] * x + m[7] * y + m[8]);
+            let at = |i: usize| {
+                let (i, w) = (i as f64, nw + m[6] * i as f64);
+                ((nu + m[0] * i) / w, (nv + m[3] * i) / w)
+            };
+            // Exact every SPAN pixels, straight lines in between: the lean is slight, so the
+            // error stays far below a pixel and most divides go.
+            const SPAN: usize = 16;
+            let (mut u, mut v) = at(0);
+            let (mut du, mut dv) = (0.0, 0.0);
+            for (i, px) in row[x0..x1].iter_mut().enumerate() {
+                if i % SPAN == 0 {
+                    let (eu, ev) = at(i + SPAN);
+                    let (su, sv) = if i == 0 { (u, v) } else { at(i) };
+                    (u, v) = (su, sv);
+                    (du, dv) = ((eu - su) / SPAN as f64, (ev - sv) / SPAN as f64);
+                } else {
+                    u += du;
+                    v += dv;
+                }
+                let (fu, fv) = (u + hw, v + hh);
+                let edge = fu.min(fwf - fu).min(fv).min(fhf - fv) + 0.5;
+                let in_corner = r > 0.0 && (fu < r || fu > fwf - r) && (fv < r || fv > fhf - r);
+                if edge >= 1.0 && !in_corner {
+                    // Well inside: the recording alone.
+                    *px = bilinear(fg, fw, fh, fu - 0.5, fv - 0.5);
+                    continue;
+                }
+                // Near or outside the edge: the shadow under it first.
+                if let Some(sm) = shadow {
+                    let (sx, sy) = (u + ccx, v + ccy);
+                    if sx >= 0.0 && sy >= 0.0 && (sx as usize) < ow && (sy as usize) < oh {
+                        let f = sm[sy as usize * ow + sx as usize];
+                        if f > 0 {
+                            *px = darken(*px, f, chroma);
+                        }
+                    }
+                }
+                let mut a = edge.clamp(0.0, 1.0);
+                if a > 0.0 && in_corner {
+                    let dx = if fu < r { r - fu } else { fu - (fwf - r) };
+                    let dy = if fv < r { r - fv } else { fv - (fhf - r) };
+                    a *= (r - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+                }
+                if a > 0.0 {
+                    let c = bilinear(fg, fw, fh, fu - 0.5, fv - 0.5) as f64;
+                    *px = (*px as f64 * (1.0 - a) + c * a + 0.5) as u8;
+                }
+            }
+        });
+    }
+}
+
+/// Bilinear sample, fixed point.
+#[inline]
+fn bilinear(p: &[u8], w: usize, h: usize, x: f64, y: f64) -> u8 {
+    let x = x.clamp(0.0, (w - 1) as f64);
+    let y = y.clamp(0.0, (h - 1) as f64);
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (ax, ay) = (((x - x0 as f64) * 256.0) as u32, ((y - y0 as f64) * 256.0) as u32);
+    let (r0, r1) = (y0 * w, y1 * w);
+    let top = p[r0 + x0] as u32 * (256 - ax) + p[r0 + x1] as u32 * ax;
+    let bottom = p[r1 + x0] as u32 * (256 - ax) + p[r1 + x1] as u32 * ax;
+    ((top * (256 - ay) + bottom * ay + (1 << 15)) >> 16) as u8
+}
+
 /// Builds one output frame from one source frame. Keeps its scratch buffers between frames.
 pub struct Compositor {
     src: Dims,
@@ -217,6 +329,8 @@ pub struct Compositor {
     luma: (PlaneSpec, PlaneWork),
     u: (PlaneSpec, PlaneWork),
     v: (PlaneSpec, PlaneWork),
+    /// 3D zoom: lean the recording; the widest view's width, in source pixels.
+    tilt_full_w: Option<f64>,
     /// A small private pool: using every core starves the ffmpeg decoder running
     /// alongside, and one preempted chunk stalls the whole frame (measured: 39 fps
     /// with 16 threads, 120+ fps with 4).
@@ -243,7 +357,9 @@ impl Compositor {
         let fills = layout.fills();
         let shadow = (!fills && look.shadow > 0.0).then(|| style::shadow_map(&layout, radius as u32, look.shadow));
         let shadow_c = shadow.as_ref().map(|m| style::half(m, ow, oh));
-        let mut statics = if fills { None } else { style::backdrop_planes(look.parsed_backdrop()?, ow, oh) };
+        let leans = look.zoom == ZoomLook::Tilt;
+        let mut statics = if fills && !leans { None } else { style::backdrop_planes(look.parsed_backdrop()?, ow, oh) };
+        let plain = if leans { statics.clone() } else { None };
         // A static backdrop: put the shadow in once.
         if let (Some(planes), Some(m), Some(mc)) = (statics.as_mut(), &shadow, &shadow_c) {
             planes[0].iter_mut().zip(m).for_each(|(v, &f)| *v = darken(*v, f, false));
@@ -256,9 +372,13 @@ impl Compositor {
             Some([a, b, c]) => [Some(a), Some(b), Some(c)],
             None => [None, None, None],
         };
+        let [py, pu, pv] = match plain {
+            Some([a, b, c]) => [Some(a), Some(b), Some(c)],
+            None => [None, None, None],
+        };
         let fg = (layout.fg_x as usize, layout.fg_y as usize, layout.fg_w as usize, layout.fg_h as usize);
         let half4 = |r: Rect4| (r.0 / 2.0, r.1 / 2.0, r.2 / 2.0, r.3 / 2.0);
-        let chroma_spec = |backdrop: Option<Vec<u8>>| PlaneSpec {
+        let chroma_spec = |backdrop: Option<Vec<u8>>, plain_backdrop: Option<Vec<u8>>| PlaneSpec {
             src: (src_w as usize / 2, src_h as usize / 2),
             out: (ow / 2, oh / 2),
             fg: (fg.0 / 2, fg.1 / 2, fg.2 / 2, fg.3 / 2),
@@ -270,6 +390,8 @@ impl Compositor {
             corner: style::corner_mask(radius / 2),
             radius: radius / 2,
             shadow: if blurred { shadow_c.clone() } else { None },
+            plain_backdrop,
+            shadow_map: if leans { shadow_c.clone() } else { None },
         };
         let luma = PlaneSpec {
             src: (src_w as usize, src_h as usize),
@@ -282,15 +404,21 @@ impl Compositor {
             chroma: false,
             corner: style::corner_mask(radius),
             radius,
+            shadow_map: if leans { shadow.clone() } else { None },
             shadow: if blurred { shadow } else { None },
+            plain_backdrop: py,
         };
         Ok(Compositor {
             src: Dims { w: src_w as usize, h: src_h as usize },
             out: Dims { w: ow, h: oh },
             layout,
             luma: (luma, PlaneWork::new()),
-            u: (chroma_spec(bu), PlaneWork::new()),
-            v: (chroma_spec(bv), PlaneWork::new()),
+            u: (chroma_spec(bu, pu), PlaneWork::new()),
+            v: (chroma_spec(bv, pv), PlaneWork::new()),
+            tilt_full_w: leans.then(|| {
+                let a = layout.aspect();
+                if a < sw / sh { sh * a } else { sw }
+            }),
             pool: {
                 let n = std::thread::available_parallelism().map_or(4, |n| n.get());
                 rayon::ThreadPoolBuilder::new()
@@ -318,22 +446,46 @@ impl Compositor {
         let (ou, ov) = oc.split_at_mut(o.c_len());
         let full = (cam.x, cam.y, cam.w, cam.h);
         let half = (cam.x / 2.0, cam.y / 2.0, cam.w / 2.0, cam.h / 2.0);
+        let tilt = self
+            .tilt_full_w
+            .map(|fw| zoom::tilt(&cam, s.w as f64, s.h as f64, fw))
+            .filter(|t| t.amount > 1e-3);
         let (luma, u, v) = (&mut self.luma, &mut self.u, &mut self.v);
 
         // Luma and chroma are independent; the resizer also splits each plane across the pool.
         let (ry, ruv) = self.pool.install(|| {
             rayon::join(
-                || luma.0.compose(&mut luma.1, sy, full, oy),
+                || luma.0.compose(&mut luma.1, sy, full, tilt, oy),
                 || -> Result<()> {
-                    u.0.compose(&mut u.1, su, half, ou)?;
-                    v.0.compose(&mut v.1, sv, half, ov)
+                    u.0.compose(&mut u.1, su, half, tilt, ou)?;
+                    v.0.compose(&mut v.1, sv, half, tilt, ov)
                 },
             )
         });
         ry.and(ruv)?;
+        // Rings follow the lean: their centres move with the recording, their size with its depth there.
+        let lean = tilt.map(|t| self.luma.0.perspective(t));
+        let leaned: Vec<Ring>;
+        let rings = match lean {
+            Some((p, cx, cy)) => {
+                leaned = rings
+                    .iter()
+                    .map(|r| {
+                        let (x, y, k) = p.forward(r.x - cx, r.y - cy);
+                        Ring { x: x + cx, y: y + cy, r: r.r * k, alpha: r.alpha }
+                    })
+                    .collect();
+                &leaned[..]
+            }
+            None => rings,
+        };
 
         let l = self.layout;
-        let clip = (l.fg_x as f64, l.fg_y as f64, (l.fg_x + l.fg_w) as f64, (l.fg_y + l.fg_h) as f64);
+        let clip = if lean.is_some() {
+            (0.0, 0.0, o.w as f64, o.h as f64)
+        } else {
+            (l.fg_x as f64, l.fg_y as f64, (l.fg_x + l.fg_w) as f64, (l.fg_y + l.fg_h) as f64)
+        };
         for r in rings {
             draw_ring(oy, o.w, o.h, *r, 1.0, clip, false);
             let rc = Ring { x: r.x / 2.0, y: r.y / 2.0, r: r.r / 2.0, alpha: r.alpha };
@@ -634,6 +786,7 @@ mod tests {
         let n = 120;
         let plain = Style::default();
         let look = Style { backdrop: "harbor".into(), padding: 0.05, corners: 0.02, shadow: 0.6, ..Style::default() };
+        let tilted = Style { zoom: ZoomLook::Tilt, ..look.clone() };
         let cases = [
             ("vertical square, overview  ", vertical(1.0), 1440.0, &plain),
             ("vertical square, zoomed    ", vertical(1.0), 800.0, &plain),
@@ -641,6 +794,8 @@ mod tests {
             ("1440p, full frame (copy)   ", Layout::new(2560, 1440, 16.0 / 9.0, 0.0), 2560.0, &plain),
             ("1440p, zoomed              ", Layout::new(2560, 1440, 16.0 / 9.0, 0.0), 1400.0, &plain),
             ("1440p, padded gradient     ", Layout::new(2560, 1440, 16.0 / 9.0, 0.05), 1400.0, &look),
+            ("vertical, padded, 3D zoom  ", Layout::new(OUT_W, OUT_H, 1.0, 0.05), 800.0, &tilted),
+            ("1440p, padded, 3D zoom     ", Layout::new(2560, 1440, 16.0 / 9.0, 0.05), 1400.0, &tilted),
         ];
         for (label, layout, w, st) in cases {
             let mut c = Compositor::new(sw as u32, sh as u32, layout, st).unwrap();
@@ -717,5 +872,48 @@ mod tests {
         assert!(on_ring > 150, "ring {on_ring}");
         // Blurred backdrop at the far left edge is dark-ish but not pure black-level everywhere.
         assert!(out[360 * ow + 2] < 120);
+    }
+
+    /// A test pattern: a grid with a bright box in the top-right corner.
+    fn grid(sw: usize, sh: usize) -> Vec<u8> {
+        let mut src = vec![128u8; sw * sh * 3 / 2];
+        for y in 0..sh {
+            for x in 0..sw {
+                let line = x % 80 < 3 || y % 80 < 3;
+                let corner = x > sw * 3 / 4 && y < sh / 4;
+                src[y * sw + x] = if corner { 235 } else if line { 180 } else { 60 };
+            }
+        }
+        src
+    }
+
+    #[test]
+    fn tilted_zoom_leans_and_flattens_when_out() {
+        let (sw, sh) = (1280usize, 720usize);
+        let src = grid(sw, sh);
+        let look = Style { backdrop: "#000000".into(), padding: 0.06, corners: 0.03, shadow: 0.6, zoom: ZoomLook::Tilt, ..Style::default() };
+        let l = Layout::new(1280, 720, 16.0 / 9.0, 0.06);
+        let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
+        let mut flat = vec![0u8; c.out_frame_len()];
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], &mut flat).unwrap();
+        // Zoomed out: same as the flat look.
+        let mut plain = Compositor::new(sw as u32, sh as u32, l, &Style { zoom: ZoomLook::Flat, ..look.clone() }).unwrap();
+        let mut reference = vec![0u8; c.out_frame_len()];
+        plain.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], &mut reference).unwrap();
+        assert_eq!(flat, reference);
+
+        // Zoomed in on the top right: the left edge moves in (farther away), so the
+        // backdrop shows where the flat recording's left edge was.
+        let mut out = vec![0u8; c.out_frame_len()];
+        c.compose(&src, CameraRect { x: 640.0, y: 0.0, w: 640.0, h: 360.0 }, &[], &mut out).unwrap();
+        let ow = 1280usize;
+        let at = |p: &[u8], x: u32, y: u32| p[y as usize * ow + x as usize];
+        let (lx, my) = (l.fg_x + 4, l.fg_y + l.fg_h / 2);
+        assert!(at(&reference, lx, my) > 50, "flat: recording at the left edge");
+        assert!(at(&out, lx, my) < 30, "leaning: backdrop at the left edge, got {}", at(&out, lx, my));
+        assert!(out.iter().all(|&v| v >= 16 || v == 0));
+        if let Ok(path) = std::env::var("SCALER_TILT_OUT") {
+            std::fs::write(path, &out).unwrap();
+        }
     }
 }

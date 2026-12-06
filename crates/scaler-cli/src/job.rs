@@ -147,6 +147,14 @@ pub struct JobArgs {
     #[arg(long)]
     pub no_audio_clean: bool,
 
+    /// Noise suppression on the voice: off, standard (FFmpeg filters) or ai (DeepFilterNet).
+    #[arg(long, value_parser = ["off", "standard", "ai"])]
+    pub noise: Option<String>,
+
+    /// Keep speaker echo on the microphone (Scaler recordings remove it by default).
+    #[arg(long)]
+    pub no_echo_cancel: bool,
+
     /// Audio track to use, counting from 0.
     #[arg(long, default_value_t = 0)]
     pub audio_track: usize,
@@ -192,6 +200,10 @@ pub struct JobArgs {
     #[arg(long)]
     pub style_all: bool,
 
+    /// How the auto-zoom looks: off (never zoom), 2d (straight in) or 3d (leans toward the action).
+    #[arg(long, default_value = "2d", value_parser = ["off", "2d", "3d"])]
+    pub zoom_style: String,
+
     /// Print the ffmpeg commands without running them.
     #[arg(long)]
     pub dry_run: bool,
@@ -233,6 +245,12 @@ impl JobArgs {
             chapter_min: self.chapter_min,
             sharpen: self.sharpen,
             clean_audio: !self.no_audio_clean,
+            noise: self.noise.as_deref().map(|n| match n {
+                "off" => scaler_core::audio::Noise::Off,
+                "ai" => scaler_core::audio::Noise::Ai,
+                _ => scaler_core::audio::Noise::Standard,
+            }),
+            echo_cancel: !self.no_echo_cancel,
             audio_track: self.audio_track,
             system_volume: self.system_volume,
             discord_mb: self.discord_mb,
@@ -246,6 +264,11 @@ impl JobArgs {
                 shadow: self.shadow,
                 click_rings: self.click_rings,
                 landscape: self.style_all,
+                zoom: match self.zoom_style.as_str() {
+                    "off" => scaler_core::style::ZoomLook::Off,
+                    "3d" => scaler_core::style::ZoomLook::Tilt,
+                    _ => scaler_core::style::ZoomLook::Flat,
+                },
             },
         }
     }

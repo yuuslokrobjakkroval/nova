@@ -26,11 +26,28 @@ pub struct Style {
     /// Also render YouTube and Discord exports this way (with auto-zoom when it is on).
     /// Off: they are the plain recording, scaled.
     pub landscape: bool,
+    /// Zoom in on clicks (flat or tilted in 3D) or never.
+    pub zoom: ZoomLook,
+}
+
+/// How the auto-zoom looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ZoomLook {
+    /// No zooming: the whole recording all the time.
+    #[serde(rename = "off")]
+    Off,
+    /// Zoom straight in.
+    #[default]
+    #[serde(rename = "2d")]
+    Flat,
+    /// Zoom in and lean the recording a little toward where the action is, in perspective.
+    #[serde(rename = "3d")]
+    Tilt,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Style { backdrop: "blur".into(), padding: 0.0, corners: 0.0, shadow: 0.0, click_rings: false, landscape: false }
+        Style { backdrop: "blur".into(), padding: 0.0, corners: 0.0, shadow: 0.0, click_rings: false, landscape: false, zoom: ZoomLook::Flat }
     }
 }
 

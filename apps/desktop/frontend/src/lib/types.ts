@@ -94,6 +94,8 @@ export interface JobSpec {
   chapter_min: number;
   sharpen: number;
   clean_audio: boolean;
+  noise?: "off" | "standard" | "ai";
+  echo_cancel?: boolean;
   audio_track: number;
   system_volume: number;
   discord_mb: number;
@@ -112,6 +114,7 @@ export interface Style {
   shadow: number;
   click_rings: boolean;
   landscape: boolean;
+  zoom?: "off" | "2d" | "3d";
 }
 
 export interface Check {

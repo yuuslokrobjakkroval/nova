@@ -21,7 +21,8 @@ use crate::preset::{self, Platform, Reframe};
 use crate::probe::{self, MediaInfo};
 use crate::render::{self, Layout, RenderJob};
 use crate::edit::Edit;
-use crate::style::Style;
+use crate::style::{Style, ZoomLook};
+use crate::voice;
 use crate::zoom::{self, CameraRect, ZoomSettings};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,8 +40,12 @@ pub struct Options {
     pub cursor_log: Option<PathBuf>,
     /// Unsharp strength after scaling (0 = off, 0.4 = subtle, 1.0 = strong).
     pub sharpen: f32,
-    /// High-pass + denoise the voice before loudness normalisation.
-    pub clean_audio: bool,
+    /// Noise suppression on the voice before loudness normalisation.
+    #[serde(default)]
+    pub noise: audio::Noise,
+    /// Scaler recordings: remove the system sound the microphone picked up from the speakers.
+    #[serde(default)]
+    pub echo_cancel: bool,
     /// Which audio track to use (OBS can put the mic on its own track).
     pub audio_track: usize,
     /// Scaler recordings with the microphone and system sound on tracks of their own: how
@@ -76,7 +81,8 @@ impl Default for Options {
             edit: Edit::default(),
             cursor_log: None,
             sharpen: 0.4,
-            clean_audio: true,
+            noise: audio::Noise::Standard,
+            echo_cancel: true,
             audio_track: 0,
             system_volume: default_system_volume(),
             discord_target_mb: 10.0,
@@ -129,6 +135,7 @@ pub enum Stage {
     Probe,
     DetectEncoder,
     FindCuts,
+    CleanVoice,
     MeasureAudio,
     PrepareSpeech,
     Transcribe,
@@ -141,6 +148,7 @@ impl Stage {
             Stage::Probe => "Reading video".into(),
             Stage::DetectEncoder => "Checking GPU encoder".into(),
             Stage::FindCuts => "Finding pauses and scene changes".into(),
+            Stage::CleanVoice => "Cleaning the voice".into(),
             Stage::MeasureAudio => "Measuring audio loudness".into(),
             Stage::PrepareSpeech => "Preparing speech".into(),
             Stage::Transcribe => "Transcribing captions".into(),
@@ -343,12 +351,15 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         plan
     };
 
-    let mut cleanup = audio::Cleanup::default();
+    let mut cleanup = audio::Cleanup { noise: opts.noise, ..audio::Cleanup::default() };
+    if info.has_audio() && !dry_run {
+        cleanup.voice_file = clean_voice(&input, opts, &info, voice, &workdir, on_event);
+    }
     let audio = if !info.has_audio() || dry_run {
         AudioLevel::Unknown
     } else {
         on_event(Event::StageStarted(Stage::MeasureAudio));
-        if opts.clean_audio {
+        if opts.noise != audio::Noise::Off {
             match audio::detect_hum(&input, voice.speech_track()) {
                 Ok(Some(hz)) => {
                     on_event(Event::Info(format!("mains hum at {hz:.0} Hz: filtering it out")));
@@ -358,8 +369,8 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
                 Err(e) => on_event(Event::Warning(format!("could not check for hum: {e}"))),
             }
         }
-        let source = audio::source_graph(0, voice, opts.clean_audio, &cleanup, opts.system_volume, "[src]");
-        let level = audio::measure(&input, &source, info.duration_s, &mut |f| on_event(Event::Progress(f)))?;
+        let source = audio::source_graph(0, voice, &cleanup, opts.system_volume, "[src]");
+        let level = audio::measure(&input, &source, Some(workdir.path()), info.duration_s, &mut |f| on_event(Event::Progress(f)))?;
         if level == AudioLevel::Silent {
             on_event(Event::Warning(format!("audio track {} is silent; skipping loudness normalisation", opts.audio_track)));
         }
@@ -413,6 +424,46 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
     Ok(Prepared { input, info, encoder, voice, cleanup, audio, cuts, cursor, captions, analysis, split, chapters, workdir })
 }
 
+/// Echo cancellation and AI noise suppression, when chosen and possible: writes
+/// `voice::VOICE_FILE` in the work folder. Returns whether it did; a failure falls back to
+/// the plain track (with the standard filters), with a warning.
+fn clean_voice(input: &Path, opts: &Options, info: &MediaInfo, voice: audio::Voice, workdir: &WorkDir, on_event: &mut dyn FnMut(Event)) -> bool {
+    let (mic, system) = match voice {
+        audio::Voice::Split { mic, system } => (mic, Some(system)),
+        audio::Voice::Track { track } => (track, None),
+    };
+    let mut fx = voice::Fx { denoise: opts.noise == audio::Noise::Ai, echo_delay: None };
+    if opts.echo_cancel && let Some(system) = system {
+        match voice::echo_delay(input, mic, system) {
+            Ok(Some(d)) => {
+                on_event(Event::Info(format!("speaker echo on the microphone ({:.0} ms late): removing it", d as f64 * 1000.0 / voice::SR as f64)));
+                fx.echo_delay = Some(d);
+            }
+            Ok(None) => on_event(Event::Info("no speaker echo on the microphone".into())),
+            Err(e) => on_event(Event::Warning(format!("could not check for echo: {e}"))),
+        }
+    }
+    if !fx.denoise && fx.echo_delay.is_none() {
+        return false;
+    }
+    on_event(Event::StageStarted(Stage::CleanVoice));
+    let out = workdir.path().join(voice::VOICE_FILE);
+    let done = match voice::process(input, mic, system, fx, info.duration_s, &out, &mut |f| on_event(Event::Progress(f))) {
+        Ok(()) => {
+            if fx.denoise {
+                on_event(Event::Info("AI noise suppression (DeepFilterNet) on the voice".into()));
+            }
+            true
+        }
+        Err(e) => {
+            on_event(Event::Warning(format!("could not clean the voice ({e}); using the standard cleanup")));
+            false
+        }
+    };
+    on_event(Event::StageFinished(Stage::CleanVoice));
+    done
+}
+
 fn load_cursor(input: &Path, opts: &Options, info: &MediaInfo, on_event: &mut dyn FnMut(Event)) -> Result<CursorLog> {
     let found = opts.cursor_log.clone().or_else(|| CursorLog::find_for(input));
     if found.is_none() && opts.edit.zooms.is_some() {
@@ -460,7 +511,7 @@ fn transcribe(
     let speech = audio::Voice::Track { track: voice.speech_track() };
     let graph = format!(
         "{};{};[asrc]aresample=16000[a]",
-        audio::source_graph(0, speech, true, cleanup, 0.0, "[sp]"),
+        audio::source_graph(0, speech, &cleanup.for_speech(), 0.0, "[sp]"),
         cuts.audio_graph("[sp]", "[asrc]"),
     );
     let script = workdir.script("speech.txt", &graph)?;
@@ -471,7 +522,8 @@ fn transcribe(
         "-/filter_complex".into(), ffmpeg::path_arg(&script)?,
         "-map".into(), "[a]".into(), "-ac".into(), "1".into(), "-c:a".into(), "pcm_s16le".into(), ffmpeg::path_arg(&wav)?,
     ];
-    ffmpeg::run_with_progress(&args, None, cuts.output_duration(), &mut |f| on_event(Event::Progress(f)))?;
+    // In the work folder: the processed voice is read from there.
+    ffmpeg::run_with_progress(&args, Some(workdir.path()), cuts.output_duration(), &mut |f| on_event(Event::Progress(f)))?;
     on_event(Event::StageFinished(Stage::PrepareSpeech));
 
     on_event(Event::StageStarted(Stage::Transcribe));
@@ -580,7 +632,7 @@ pub(crate) fn audio_script(video_script: &Path) -> PathBuf {
 
 /// `[<input>:a:N]` -> cuts -> cleanup + loudness -> `[a]`.
 fn audio_graph(opts: &Options, prep: &Prepared, input: usize) -> String {
-    let source = audio::source_graph(input, prep.voice, opts.clean_audio, &prep.cleanup, opts.system_volume, "[asrc0]");
+    let source = audio::source_graph(input, prep.voice, &prep.cleanup, opts.system_volume, "[asrc0]");
     let chain = audio::filter_chain(&prep.audio);
     if prep.cuts.is_trivial() {
         format!("{source};[asrc0]{chain}[a]")
@@ -638,6 +690,8 @@ fn render_frame(platform: Platform, opts: &Options, prep: &Prepared) -> Result<(
     let plan = filters::plan(info, platform, Look { reframe: opts.reframe, sharpen: opts.sharpen }, discord_kbps(platform, opts, prep)?, "[0:v]", None);
     let aspect = if platform == Platform::TikTok {
         match opts.reframe {
+            // Zoom off: the whole screen, not a window into it.
+            Reframe::Auto if opts.style.zoom == ZoomLook::Off => info.width as f64 / info.height as f64,
             Reframe::Auto => opts.zoom.window_aspect,
             Reframe::Fit { .. } => info.width as f64 / info.height as f64,
             Reframe::Crop { .. } => 9.0 / 16.0,
@@ -782,7 +836,7 @@ fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Lay
     let frames = (prep.output_duration() * fps).ceil() as usize + 2;
     let log = prep.cursor.as_ref().expect("auto reframe always loads a cursor log");
     let to_source = |t: f64| prep.cuts.to_source(t);
-    let segs = opts.edit.segments().unwrap_or_else(|| zoom::plan(log, &opts.zoom));
+    let segs = if opts.style.zoom == ZoomLook::Off { Vec::new() } else { opts.edit.segments().unwrap_or_else(|| zoom::plan(log, &opts.zoom)) };
     let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &segs, &opts.zoom);
     let rings = if opts.style.click_rings {
         let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);

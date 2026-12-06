@@ -11,6 +11,10 @@ import { web } from "./web";
 import { toast } from "sonner";
 
 export type Reframe = "" | "auto" | "fit" | "crop";
+/** Auto-zoom: never, straight in, or leaning in 3D (style.rs ZoomLook). */
+export type ZoomLook = "off" | "2d" | "3d";
+/** Noise suppression on the voice: none, the classic filters, or DeepFilterNet. */
+export type Noise = "off" | "standard" | "ai";
 
 export interface Settings {
   presets: Platform[];
@@ -29,6 +33,8 @@ export interface Settings {
   chapter_min: number;
   sharpen: number;
   clean_audio: boolean;
+  noise: Noise;
+  echo_cancel: boolean;
   audio_track: number;
   system_volume: number;
   discord_mb: number;
@@ -42,6 +48,7 @@ export interface Settings {
   shadow: number;
   click_rings: boolean;
   style_all: boolean;
+  zoom_look: ZoomLook;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -61,6 +68,8 @@ export const DEFAULT_SETTINGS: Settings = {
   chapter_min: 60,
   sharpen: 0.4,
   clean_audio: true,
+  noise: "ai",
+  echo_cancel: true,
   audio_track: 0,
   system_volume: 0.5,
   discord_mb: 10,
@@ -73,7 +82,20 @@ export const DEFAULT_SETTINGS: Settings = {
   shadow: 0.6,
   click_rings: true,
   style_all: true,
+  zoom_look: "2d",
 };
+
+/** Settings saved by older versions: voice cleanup off meant no noise suppression. */
+function loadSettings(): Settings {
+  const s = load("scaler.settings", DEFAULT_SETTINGS);
+  try {
+    const raw = JSON.parse(localStorage.getItem("scaler.settings") || "{}");
+    if (raw.noise === undefined && raw.clean_audio === false) s.noise = "off";
+  } catch {
+    /* defaults */
+  }
+  return s;
+}
 
 export interface UiPrefs {
   trackerAuto: boolean;
@@ -159,7 +181,7 @@ interface Store {
 
 export const useStore = create<Store>((set, get) => ({
   page: isDesktop ? "record" : "queue",
-  settings: load("scaler.settings", DEFAULT_SETTINGS),
+  settings: loadSettings(),
   ui: load("scaler.ui", DEFAULT_UI),
   jobs: {},
   stageStart: {},
@@ -220,7 +242,9 @@ export const useStore = create<Store>((set, get) => ({
       chapters: s.chapters,
       chapter_min: Number(s.chapter_min),
       sharpen: Number(s.sharpen),
-      clean_audio: s.clean_audio,
+      clean_audio: s.noise !== "off",
+      noise: s.noise,
+      echo_cancel: s.echo_cancel,
       audio_track: Number(s.audio_track) || 0,
       system_volume: Number(s.system_volume),
       discord_mb: Number(s.discord_mb),
@@ -233,6 +257,7 @@ export const useStore = create<Store>((set, get) => ({
         shadow: Number(s.shadow),
         click_rings: s.click_rings,
         landscape: s.style_all,
+        zoom: s.zoom_look,
       },
     };
   },

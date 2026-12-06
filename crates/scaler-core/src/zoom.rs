@@ -2,16 +2,19 @@
 //! MIT, same author):
 //!
 //! - clicks less than 3 s apart form one group; key presses during a group keep it going;
-//! - a zoom starts 0.6 s before the group's first click (fully in at the click), holds
-//!   1.5 s after its last activity, then moves out over 0.5 s;
+//! - a zoom starts at the group's first click and is in 0.45 s later, holds 1.5 s after
+//!   its last activity, then moves out over 0.6 s;
 //! - groups that would almost touch (less than 1 s between one's end and the next's
 //!   start) merge;
 //! - depth is the chosen zoom for close clicks, less when they are spread out;
 //! - close clicks hold on the first click; spread-out ones follow the cursor, moving only
 //!   when it leaves the middle of the view, just far enough to bring it back.
 //!
-//! Zoom in and out use the same ease as Iitz (cubic-bezier 0.45, 0, 0.25, 1); the pan
-//! is a critically damped spring (no overshoot, no jitter).
+//! Zooming in reacts at once and lands gently (cubic-bezier 0.3, 0.45, 0.15, 1); zooming
+//! out is a calm ease in and out (0.45, 0, 0.25, 1). The scale changes evenly to the eye
+//! (in log space), and while it zooms the view glides from where it was to the click, so
+//! the clicked spot moves steadily to the middle instead of swinging past it. Between
+//! zooms the pan is a critically damped spring (no overshoot, no jitter).
 
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +29,7 @@ pub struct ZoomSettings {
     pub zoom_in: f64,
     /// Clicks closer together than this form one zoom.
     pub group_gap_s: f64,
-    /// Zoom in this long before the first click (it is fully in at the click).
+    /// Zooming in takes this long, from the first click.
     pub ease_in_s: f64,
     /// Stay zoomed this long after the last click or key press.
     pub hold_s: f64,
@@ -58,9 +61,9 @@ impl Default for ZoomSettings {
             window_aspect: 1.0,
             zoom_in: 1.8,
             group_gap_s: 3.0,
-            ease_in_s: 0.6,
+            ease_in_s: 0.45,
             hold_s: 1.5,
-            ease_out_s: 0.5,
+            ease_out_s: 0.6,
             merge_gap_s: 1.0,
             deadzone: 0.6,
             pan_response_s: PAN_RESPONSE_S,
@@ -92,10 +95,18 @@ pub struct Segment {
     pub follow: bool,
 }
 
-/// cubic-bezier(0.45, 0, 0.25, 1), solved for y at x = t.
+/// cubic-bezier(0.45, 0, 0.25, 1), solved for y at x = t: zooming out.
 pub fn ease(t: f64) -> f64 {
+    bezier((0.45, 0.0, 0.25, 1.0), t)
+}
+
+/// cubic-bezier(0.3, 0.45, 0.15, 1): zooming in, moving from the first frame and settling softly.
+pub fn ease_in(t: f64) -> f64 {
+    bezier((0.3, 0.45, 0.15, 1.0), t)
+}
+
+fn bezier((x1, y1, x2, y2): (f64, f64, f64, f64), t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
-    let (x1, y1, x2, y2) = (0.45, 0.0, 0.25, 1.0);
     let bez = |a: f64, b: f64, s: f64| 3.0 * a * s * (1.0 - s).powi(2) + 3.0 * b * s * s * (1.0 - s) + s.powi(3);
     // Bisection on x(s) = t: monotonic for these control points.
     let (mut lo, mut hi) = (0.0, 1.0);
@@ -147,7 +158,8 @@ pub fn plan(log: &CursorLog, s: &ZoomSettings) -> Vec<Segment> {
             let depth = (if spread > 0.4 { s.zoom_in * 0.9 } else { s.zoom_in }).clamp(1.25, 3.0).min(s.zoom_in.max(1.0));
             // Clicks that would not fit in the middle of the zoomed view: follow the cursor.
             let follow = spread > s.deadzone / depth;
-            Segment { start: first - s.ease_in_s, end: last + s.hold_s, depth, aim: (g[0].1, g[0].2), follow }
+            // Zoom at the click; a zoom that would end before it is fully in still holds a moment.
+            Segment { start: first, end: (last + s.hold_s).max(first + s.ease_in_s + 0.5), depth, aim: (g[0].1, g[0].2), follow }
         })
         .collect();
 
@@ -166,21 +178,36 @@ pub fn plan(log: &CursorLog, s: &ZoomSettings) -> Vec<Segment> {
     merged
 }
 
-/// Zoom level at source time `t` (1.0 = no zoom).
-fn level(segs: &[Segment], t: f64, s: &ZoomSettings) -> (f64, Option<usize>) {
-    let i = segs.partition_point(|g| g.end + s.ease_out_s < t);
-    let Some(g) = segs.get(i) else { return (1.0, None) };
-    if t < g.start {
-        return (1.0, None);
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    /// Zooming in: eased progress 0..1.
+    In(f64),
+    Hold,
+    /// Zooming out: eased progress 0..1.
+    Out(f64),
+}
+
+/// Which zoom is on at source time `t`, and how far along it is.
+fn phase(segs: &[Segment], t: f64, s: &ZoomSettings) -> Option<(usize, Phase)> {
+    let mut i = segs.partition_point(|g| g.end + s.ease_out_s < t);
+    // A zoom that starts while the one before is still moving out takes over from it.
+    while segs.get(i + 1).is_some_and(|n| t >= n.start) {
+        i += 1;
     }
-    let e = if t < g.start + s.ease_in_s {
-        ease((t - g.start) / s.ease_in_s)
-    } else if t <= g.end {
-        1.0
-    } else {
-        1.0 - ease((t - g.end) / s.ease_out_s)
-    };
-    (1.0 + (g.depth - 1.0) * e, Some(i))
+    let g = segs.get(i)?;
+    if t < g.start {
+        return None;
+    }
+    Some((
+        i,
+        if t < g.start + s.ease_in_s {
+            Phase::In(ease_in((t - g.start) / s.ease_in_s))
+        } else if t <= g.end {
+            Phase::Hold
+        } else {
+            Phase::Out(ease((t - g.end) / s.ease_out_s))
+        },
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -232,18 +259,29 @@ pub fn camera_path(
     let (mut gx, mut gy) = (tx, ty);
     let mut view_w = ow;
     let mut current: Option<usize> = None;
+    // Where the view was and how far it was zoomed when the current move began.
+    let (mut from, mut from_z) = ((src_w / 2.0, src_h / 2.0), 1.0f64);
+    let mut z = 1.0f64;
+    let mut out_started = false;
 
     for i in 0..frames {
         let t = to_source(i as f64 * dt);
-        let (z, seg) = level(segs, t, s);
-        if let Some(k) = seg {
+        let ph = phase(segs, t, s);
+        let seg = ph.map(|p| p.0);
+        if let Some((k, _)) = ph {
             let g = &segs[k];
             let (vw, vh) = (ow / g.depth, oh / g.depth);
             view_w = vw;
             if current != Some(k) {
-                // A new zoom: aim at its first click.
+                // A new zoom: aim at its first click, from wherever the view is now.
                 (tx, ty) = (g.aim.0 * src_w, g.aim.1 * src_h);
-            } else if g.follow && let Some((px, py)) = log.position(t + s.offset_s).map(|(x, y)| (x * src_w, y * src_h)) {
+                from = (cx.x, cy.x);
+                from_z = z;
+                out_started = false;
+            } else if g.follow
+                // While zooming in the view heads for the click; following starts once it is in.
+                && !matches!(ph, Some((_, Phase::In(_))))
+                && let Some((px, py)) = log.position(t + s.offset_s).map(|(x, y)| (x * src_w, y * src_h)) {
                 // Move just far enough to bring the cursor back inside the dead zone.
                 let (hx, hy) = (vw * s.deadzone / 2.0, vh * s.deadzone / 2.0);
                 if px > tx + hx { tx = px - hx } else if px < tx - hx { tx = px + hx }
@@ -254,10 +292,42 @@ pub fn camera_path(
         }
         current = seg;
 
+        // Zoom level: even steps to the eye (log space).
+        let lerp_z = |a: f64, b: f64, e: f64| (a.ln() + (b.ln() - a.ln()) * e).exp();
+        let mut glide_to: Option<(f64, f64)> = None;
+        match ph {
+            Some((k, Phase::In(e))) => {
+                let depth = segs[k].depth;
+                z = lerp_z(from_z, depth, e);
+                // The view glides to the target as the zoom closes in: progress measured in
+                // 1/zoom, so the target moves to the middle at an even pace on screen.
+                let u = if (1.0 / from_z - 1.0 / depth).abs() > 1e-6 { ((1.0 / from_z - 1.0 / z) / (1.0 / from_z - 1.0 / depth)).clamp(0.0, 1.0) } else { e };
+                glide_to = Some((from.0 + (tx - from.0) * u, from.1 + (ty - from.1) * u));
+            }
+            Some((k, Phase::Hold)) => z = segs[k].depth,
+            Some((k, Phase::Out(e))) => {
+                let depth = segs[k].depth;
+                if !out_started {
+                    out_started = true;
+                    from = (cx.x, cy.x);
+                }
+                z = lerp_z(depth, 1.0, e);
+                let u = if depth > 1.0 + 1e-6 { ((1.0 / depth - 1.0 / z) / (1.0 / depth - 1.0)).clamp(0.0, 1.0) } else { e };
+                glide_to = Some((from.0 + (src_w / 2.0 - from.0) * u, from.1 + (src_h / 2.0 - from.1) * u));
+                (tx, ty) = (src_w / 2.0, src_h / 2.0);
+            }
+            None => z = 1.0,
+        }
+
         if i == 0 {
             (gx, gy) = (tx, ty);
             (cx.x, cy.x) = (tx, ty);
-        } else {
+        }
+        if let Some((x, y)) = glide_to {
+            // Zooming: the view follows the glide exactly; the spring picks up from there.
+            (gx, gy) = (x, y);
+            (cx.x, cy.x, cx.v, cy.v) = (x, y, 0.0, 0.0);
+        } else if i > 0 {
             // Small moves glide slowly; when the camera falls far behind (a quick move across
             // the screen) it catches up faster, so the cursor does not leave the view for long.
             let behind = (tx - cx.x).hypot(ty - cy.x) / view_w.max(1.0);
@@ -273,6 +343,98 @@ pub fn camera_path(
         out.push(CameraRect { x, y, w, h });
     }
     out
+}
+
+/// The 3D lean of the recording for one frame (`ZoomLook::Tilt`), in radians: `ry` turns
+/// it about the vertical axis (positive: the right side comes closer), `rx` about the
+/// horizontal one (positive: the bottom comes closer). It grows with the zoom and leans
+/// toward the part of the screen the camera looks at; flat when zoomed out.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tilt {
+    pub rx: f64,
+    pub ry: f64,
+    /// 0 (flat) to 1 (fully leaning), to scale the recording down a little as it leans.
+    pub amount: f64,
+}
+
+/// Most lean about each axis (degrees), and the always-there lean once zoomed in.
+const TILT_MAX_Y: f64 = 9.0;
+const TILT_MAX_X: f64 = 6.0;
+const TILT_BASE_X: f64 = 3.5;
+/// The camera's distance from the screen, in screen widths (larger: flatter perspective).
+pub const TILT_FOCAL: f64 = 1.8;
+
+/// The lean for camera `cam` on a `src_w`×`src_h` recording whose widest view is `full_w` wide.
+/// The editor preview does the same sum (frontend `lib/editor.ts` `tiltAt`).
+pub fn tilt(cam: &CameraRect, src_w: f64, src_h: f64, full_w: f64) -> Tilt {
+    let z = full_w / cam.w.max(1.0);
+    // Grows over the first 0.6x of zoom, eased.
+    let p = ((z - 1.0) / 0.6).clamp(0.0, 1.0);
+    let amount = p * p * (3.0 - 2.0 * p);
+    if amount <= 0.0 {
+        return Tilt::default();
+    }
+    let nx = (((cam.x + cam.w / 2.0) / src_w - 0.5) / 0.3).clamp(-1.0, 1.0);
+    let ny = (((cam.y + cam.h / 2.0) / src_h - 0.5) / 0.3).clamp(-1.0, 1.0);
+    Tilt {
+        ry: (TILT_MAX_Y * nx * amount).to_radians(),
+        rx: ((TILT_BASE_X + TILT_MAX_X * ny).clamp(-TILT_MAX_X, TILT_MAX_X + TILT_BASE_X) * amount).to_radians(),
+        amount,
+    }
+}
+
+/// Maps the flat recording to the leaning one. Coordinates are relative to the
+/// recording's centre, in output pixels; `size` is its larger side.
+#[derive(Debug, Clone, Copy)]
+pub struct Perspective {
+    /// Row-major 3x3, flat (x, y, 1) -> leaning (x w, y w, w).
+    pub m: [f64; 9],
+    pub inv: [f64; 9],
+    /// The overall scale-down.
+    k: f64,
+}
+
+impl Perspective {
+    pub fn new(t: Tilt, size: f64) -> Self {
+        let f = TILT_FOCAL * size;
+        let (st, ct) = t.ry.sin_cos();
+        let (sp, cp) = t.rx.sin_cos();
+        // z points away from the viewer (negative: closer). Turn (x, y, 0) about y so the
+        // right side comes closer, (x ct, y, -x st), then about x so the bottom does:
+        let (r00, r01) = (ct, 0.0);
+        let (r10, r11) = (-st * sp, cp);
+        let (r20, r21) = (-st * cp, -sp);
+        // Scaled down a little as it leans, so the near side stays inside the frame.
+        let k = 1.0 - 0.05 * t.amount;
+        // x_out = k f x' / (f + z'), y_out likewise.
+        let m = [k * f * r00, k * f * r01, 0.0, k * f * r10, k * f * r11, 0.0, r20, r21, f];
+        Perspective { m, inv: invert3(&m), k }
+    }
+
+    /// Flat -> leaning, with the local scale there (for ring sizes).
+    pub fn forward(&self, x: f64, y: f64) -> (f64, f64, f64) {
+        let m = &self.m;
+        let w = m[6] * x + m[7] * y + m[8];
+        ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w, self.k * m[8] / w)
+    }
+
+    /// Leaning -> flat.
+    pub fn back(&self, x: f64, y: f64) -> (f64, f64) {
+        let m = &self.inv;
+        let w = m[6] * x + m[7] * y + m[8];
+        ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
+    }
+}
+
+fn invert3(m: &[f64; 9]) -> [f64; 9] {
+    let [a, b, c, d, e, f, g, h, i] = *m;
+    let (ca, cb, cc) = (e * i - f * h, -(d * i - f * g), d * h - e * g);
+    let k = 1.0 / (a * ca + b * cb + c * cc);
+    [
+        ca * k, -(b * i - c * h) * k, (b * f - c * e) * k,
+        cb * k, (a * i - c * g) * k, -(a * f - c * d) * k,
+        cc * k, -(a * h - b * g) * k, (a * e - b * d) * k,
+    ]
 }
 
 /// A click ring to draw on one output frame, in output pixels.
@@ -356,10 +518,10 @@ mod tests {
         let log = log_with_clicks(&[(5000, 100, 100), (7000, 120, 110), (17000, 2000, 1000)]);
         let p = plan(&log, &s);
         assert_eq!(p.len(), 2);
-        assert!((p[0].start - 4.4).abs() < 1e-9 && (p[0].end - 8.5).abs() < 1e-9);
+        assert!((p[0].start - 5.0).abs() < 1e-9 && (p[0].end - 8.5).abs() < 1e-9);
         assert!(!p[0].follow);
         // 3.5 s apart: separate groups, but the zooms nearly touch, so they merge.
-        let p = plan(&log_with_clicks(&[(5000, 100, 100), (8500, 2400, 1300)]), &s);
+        let p = plan(&log_with_clicks(&[(5000, 100, 100), (8000, 2400, 1300)]), &s);
         assert_eq!(p.len(), 1);
         assert!(p[0].follow);
     }
@@ -384,8 +546,11 @@ mod tests {
         assert!((p0.w - 1440.0).abs() < 1e-6 && (p0.h - 1440.0).abs() < 1e-6);
         assert!((p0.x - 560.0).abs() < 1e-6);
 
-        // At the click: fully zoomed in. A bit later: pinned to the top-right corner it clicked.
-        assert!((path[180].w - 1440.0 / 1.8).abs() < 1.0, "{:?}", path[180]);
+        // Not before the click; moving right after it; fully in 0.45 s later. A bit later:
+        // pinned to the top-right corner it clicked.
+        assert!((path[179].w - 1440.0).abs() < 1e-6, "{:?}", path[179]);
+        assert!(path[183].w < 1440.0 * 0.92, "{:?}", path[183]);
+        assert!((path[208].w - 1440.0 / 1.8).abs() < 1.0, "{:?}", path[208]);
         let p = path[60 * 4];
         assert!((p.x + p.w - 2560.0).abs() < 2.0 && p.y.abs() < 2.0, "{p:?}");
 
@@ -394,6 +559,19 @@ mod tests {
 
         // Never leaves the frame.
         assert!(path.iter().all(|r| r.x >= -1e-6 && r.y >= -1e-6 && r.x + r.w <= 2560.0 + 1e-6 && r.y + r.h <= 1440.0 + 1e-6));
+    }
+
+    #[test]
+    fn zooming_moves_steadily_toward_the_click() {
+        let s = ZoomSettings::default();
+        let log = log_with_clicks(&[(1000, 2000, 400)]);
+        let path = camera_path(&log, 2560.0, 1440.0, 16.0 / 9.0, 60.0, 60 * 3, &|t| t, &plan(&log, &s), &s);
+        // The view's centre heads for the click without stepping back or past it.
+        let cx: Vec<f64> = path.iter().map(|r| r.x + r.w / 2.0).collect();
+        assert!(cx.windows(2).take(60 * 2).all(|w| w[1] >= w[0] - 1e-6), "{cx:?}");
+        // Scale steps are even to the eye: no frame changes the zoom by more than 7 %.
+        let steps: Vec<f64> = path.windows(2).map(|w| (w[0].w / w[1].w).ln().abs()).collect();
+        assert!(steps.iter().all(|&d| d < 0.07), "{steps:?}");
     }
 
     #[test]
@@ -420,7 +598,7 @@ mod tests {
         let cams = camera_path(&log, w, h, 1.0, fps, frames, &|t| t, &segs, &s);
         // Centre of the view per frame; speed and acceleration in view-widths per second.
         let c: Vec<(f64, f64, f64)> = cams.iter().map(|r| (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w)).collect();
-        let (mut acc, mut flips, mut moving, mut max_acc) = (Vec::new(), 0, 0, 0.0f64);
+        let (mut acc, mut flips, mut moving, mut max_acc, mut max_at) = (Vec::new(), 0, 0, 0.0f64, 0.0f64);
         let mut last_sign = 0.0;
         for i in 2..c.len() {
             let v1 = ((c[i - 1].0 - c[i - 2].0).hypot(c[i - 1].1 - c[i - 2].1)) / c[i].2 * fps;
@@ -429,6 +607,9 @@ mod tests {
             if v2 > 0.02 {
                 moving += 1;
                 acc.push(a.abs());
+                if a.abs() > max_acc {
+                    max_at = i as f64 / fps;
+                }
                 max_acc = max_acc.max(a.abs());
                 if a.abs() > 0.5 && a.signum() != last_sign {
                     flips += 1;
@@ -463,7 +644,7 @@ mod tests {
         acc.sort_by(f64::total_cmp);
         let p = |q: f64| acc.get(((acc.len() as f64 * q) as usize).min(acc.len().saturating_sub(1))).copied().unwrap_or(0.0);
         println!(
-            "segments {} (follow {}), moving {:.1} s, accel flips/s {:.2}, accel p50 {:.2} p95 {:.2} max {:.2} (view widths/s^2)",
+            "segments {} (follow {}), moving {:.1} s, accel flips/s {:.2}, accel p50 {:.2} p95 {:.2} max {:.2} at {max_at:.2} s (view widths/s^2)",
             segs.len(),
             segs.iter().filter(|g| g.follow).count(),
             moving as f64 / fps,
@@ -481,6 +662,26 @@ mod tests {
         log.moves = (0..100).map(|i| (i * 50, 1280 + (i as i32 % 2) * 400, 720)).collect();
         let path = camera_path(&log, 2560.0, 1440.0, 1.0, 60.0, 300, &|t| t, &plan(&log, &s), &s);
         assert!(path.iter().all(|r| (r.x - path[0].x).abs() < 1e-9 && (r.w - 1440.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn tilt_leans_toward_the_view_and_flattens_out() {
+        let full = CameraRect { x: 320.0, y: 0.0, w: 1440.0, h: 1440.0 };
+        assert_eq!(tilt(&full, 2560.0, 1440.0, 1440.0), Tilt::default());
+        // Zoomed in on the top right: the right side comes closer, the top too.
+        let cam = CameraRect { x: 1760.0, y: 0.0, w: 800.0, h: 800.0 };
+        let t = tilt(&cam, 2560.0, 1440.0, 1440.0);
+        assert!(t.ry > 0.1 && t.rx < 0.0 && t.amount == 1.0, "{t:?}");
+        let p = Perspective::new(t, 1000.0);
+        // The right edge is drawn taller than the left one, the top wider than the bottom.
+        let h = |x: f64| p.forward(x, 400.0).1 - p.forward(x, -400.0).1;
+        assert!(h(500.0) > h(-500.0));
+        let w = |y: f64| p.forward(500.0, y).0 - p.forward(-500.0, y).0;
+        assert!(w(-400.0) > w(400.0));
+        // back() undoes forward().
+        let (x, y, _) = p.forward(123.0, -321.0);
+        let (bx, by) = p.back(x, y);
+        assert!((bx - 123.0).abs() < 1e-6 && (by + 321.0).abs() < 1e-6);
     }
 
     #[test]

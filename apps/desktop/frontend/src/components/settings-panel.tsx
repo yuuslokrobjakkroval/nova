@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
 import { LookSection } from "@/components/look-section";
+import { VoicePicker, ZoomLookPicker } from "@/components/pickers";
 import { backend } from "@/lib/backend";
 import { PLATFORMS } from "@/lib/format";
 import { fail, useStore, type Reframe } from "@/lib/store";
@@ -275,7 +276,14 @@ export function SettingsBody() {
         <Separator />
 
         <Section title="Look">
+          <ZoomLookPicker />
           <LookSection />
+        </Section>
+
+        <Separator />
+
+        <Section title="Voice">
+          <VoicePicker />
         </Section>
 
         <Separator />
@@ -375,9 +383,6 @@ export function SettingsBody() {
                 step={0.1}
                 onChange={(v) => set({ sharpen: v })}
               />
-              <SettingRow htmlFor="opt-clean" title="Voice cleanup" hint="Removes rumble, electrical hum and steady background noise from your voice.">
-                <Switch id="opt-clean" checked={s.clean_audio} onCheckedChange={(v) => set({ clean_audio: v })} />
-              </SettingRow>
               <div className="space-y-1.5">
                 <SliderField
                   label="System sound under your voice"

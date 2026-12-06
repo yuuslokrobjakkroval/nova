@@ -47,34 +47,68 @@ impl Voice {
     }
 }
 
-/// What the cleanup found out about the voice track.
+/// How much to clean the voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Noise {
+    /// As recorded.
+    Off,
+    /// FFmpeg filters: rumble, mains hum, steady hiss.
+    #[default]
+    Standard,
+    /// DeepFilterNet (`voice.rs`): any background noise, not only steady.
+    Ai,
+}
+
+/// How the voice is cleaned, and what the checks found out about it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct Cleanup {
+    pub noise: Noise,
     /// Mains hum (50 or 60 Hz) heard on the voice track.
     pub hum_hz: Option<f64>,
+    /// The voice was processed (echo cancelled and/or denoised) into `voice::VOICE_FILE`
+    /// in the work folder: FFmpeg must run there, and reads it instead of the track.
+    pub voice_file: bool,
+}
+
+impl Cleanup {
+    /// At least the standard cleanup (speech recognition does better without noise).
+    pub fn for_speech(&self) -> Cleanup {
+        Cleanup { noise: if self.noise == Noise::Off { Noise::Standard } else { self.noise }, ..*self }
+    }
 }
 
 /// Voice cleanup: cut rumble below the voice, notch out mains hum and its harmonics, then
-/// remove steady background noise (the noise level is tracked as it changes).
+/// remove steady background noise (the noise level is tracked as it changes) unless
+/// DeepFilterNet already removed it.
 pub fn cleanup_chain(c: &Cleanup) -> String {
+    if c.noise == Noise::Off {
+        return "anull".into();
+    }
     let mut s = String::from("highpass=f=80");
     if let Some(f) = c.hum_hz {
         for k in 1..=4 {
             s.push_str(&format!(",bandreject=f={:.0}:width_type=q:w=12", f * k as f64));
         }
     }
-    s.push_str(",afftdn=nr=18:nf=-40:tn=1");
+    if !(c.noise == Noise::Ai && c.voice_file) {
+        s.push_str(",afftdn=nr=18:nf=-40:tn=1");
+    }
     s
 }
 
-/// `[<input>:a:..]` -> the voice (cleaned when `clean`), with the system sound at
+/// `[<input>:a:..]` -> the voice (cleaned as `c` says), with the system sound at
 /// `system_volume` for split recordings -> `out` (a label such as `[src]`).
-pub fn source_graph(input: usize, voice: Voice, clean: bool, c: &Cleanup, system_volume: f64, out: &str) -> String {
-    let chain = if clean { cleanup_chain(c) } else { "anull".into() };
+pub fn source_graph(input: usize, voice: Voice, c: &Cleanup, system_volume: f64, out: &str) -> String {
+    let chain = cleanup_chain(c);
+    let track = |t: usize| {
+        if c.voice_file { format!("amovie={},aresample=48000,", crate::voice::VOICE_FILE) } else { format!("[{input}:a:{t}]") }
+    };
     match voice {
-        Voice::Track { track } => format!("[{input}:a:{track}]{chain}{out}"),
+        Voice::Track { track: t } => format!("{}{chain}{out}", track(t)),
         Voice::Split { mic, system } => format!(
-            "[{input}:a:{mic}]{chain}[vmic];[{input}:a:{system}]volume={:.3}[vsys];[vmic][vsys]amix=inputs=2:duration=longest:normalize=0{out}",
+            "{}{chain}[vmic];[{input}:a:{system}]volume={:.3}[vsys];[vmic][vsys]amix=inputs=2:duration=longest:normalize=0{out}",
+            track(mic),
             system_volume.clamp(0.0, 1.0)
         ),
     }
@@ -157,7 +191,7 @@ fn loudnorm_base() -> String {
 
 /// First pass: decode the audio once and let loudnorm report what it found.
 /// `source` is a graph ending in `[src]` (see `source_graph`).
-pub fn measure(input: &Path, source: &str, duration_s: f64, on_progress: &mut dyn FnMut(f64)) -> Result<AudioLevel> {
+pub fn measure(input: &Path, source: &str, workdir: Option<&Path>, duration_s: f64, on_progress: &mut dyn FnMut(f64)) -> Result<AudioLevel> {
     let filter = format!("{source};[src]{}:print_format=json[out]", loudnorm_base());
 
     let args: Vec<String> = vec![
@@ -166,7 +200,7 @@ pub fn measure(input: &Path, source: &str, duration_s: f64, on_progress: &mut dy
         "-filter_complex".into(), filter, "-map".into(), "[out]".into(),
         "-f".into(), "null".into(), "-".into(),
     ];
-    let stderr = ffmpeg::run_with_progress(&args, None, duration_s, on_progress)?;
+    let stderr = ffmpeg::run_with_progress(&args, workdir, duration_s, on_progress)?;
     let l = parse_loudnorm_json(&stderr)?;
     Ok(if !l.input_i.is_finite() || l.input_i < -70.0 { AudioLevel::Silent } else { AudioLevel::Measured(l) })
 }
@@ -256,11 +290,23 @@ mod tests {
     #[test]
     fn hum_notches_and_split_voice() {
         assert_eq!(cleanup_chain(&Cleanup::default()), "highpass=f=80,afftdn=nr=18:nf=-40:tn=1");
-        let c = cleanup_chain(&Cleanup { hum_hz: Some(50.0) });
+        let c = cleanup_chain(&Cleanup { hum_hz: Some(50.0), ..Cleanup::default() });
         assert!(c.contains("bandreject=f=100:") && c.contains("bandreject=f=200:"));
-        let g = source_graph(1, Voice::Split { mic: 1, system: 2 }, true, &Cleanup::default(), 0.5, "[src]");
+        let g = source_graph(1, Voice::Split { mic: 1, system: 2 }, &Cleanup::default(), 0.5, "[src]");
         assert!(g.starts_with("[1:a:1]highpass") && g.contains("[1:a:2]volume=0.500[vsys]") && g.ends_with("normalize=0[src]"));
-        assert_eq!(source_graph(0, Voice::Track { track: 0 }, false, &Cleanup::default(), 0.5, "[src]"), "[0:a:0]anull[src]");
+        let off = Cleanup { noise: Noise::Off, ..Cleanup::default() };
+        assert_eq!(source_graph(0, Voice::Track { track: 0 }, &off, 0.5, "[src]"), "[0:a:0]anull[src]");
+        assert_eq!(cleanup_chain(&off.for_speech()), cleanup_chain(&Cleanup::default()));
+    }
+
+    #[test]
+    fn processed_voice_replaces_the_microphone() {
+        // DeepFilterNet did the denoising: no afftdn on top, and the WAV is read instead of the track.
+        let ai = Cleanup { noise: Noise::Ai, voice_file: true, hum_hz: None };
+        let g = source_graph(0, Voice::Split { mic: 1, system: 2 }, &ai, 0.5, "[src]");
+        assert!(g.starts_with("amovie=voice.wav,aresample=48000,highpass=f=80[vmic];[0:a:2]"), "{g}");
+        // AI chosen but the processing failed: the standard filters still run.
+        assert!(cleanup_chain(&Cleanup { voice_file: false, ..ai }).contains("afftdn"));
     }
 
     #[test]

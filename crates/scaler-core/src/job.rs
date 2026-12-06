@@ -58,6 +58,10 @@ pub struct JobSpec {
     pub chapter_min: f64,
     pub sharpen: f32,
     pub clean_audio: bool,
+    /// Noise suppression; `None`: standard when `clean_audio`, else off.
+    pub noise: Option<crate::audio::Noise>,
+    /// Remove speaker echo from the microphone (Scaler recordings with the system sound apart).
+    pub echo_cancel: bool,
     pub audio_track: usize,
     /// System sound volume under the voice (0-1), for recordings that keep it apart.
     pub system_volume: f64,
@@ -97,6 +101,8 @@ impl Default for JobSpec {
             chapter_min: 60.0,
             sharpen: 0.4,
             clean_audio: true,
+            noise: None,
+            echo_cancel: true,
             audio_track: 0,
             system_volume: 0.5,
             discord_mb: 10.0,
@@ -142,7 +148,8 @@ impl JobSpec {
             },
             cursor_log: self.cursor.clone(),
             sharpen: self.sharpen,
-            clean_audio: self.clean_audio,
+            noise: self.noise.unwrap_or(if self.clean_audio { crate::audio::Noise::Standard } else { crate::audio::Noise::Off }),
+            echo_cancel: self.echo_cancel,
             audio_track: self.audio_track,
             system_volume: self.system_volume.clamp(0.0, 1.0),
             discord_target_mb: self.discord_mb,
