@@ -18,8 +18,18 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:",
-      "devCsp": null
+      "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; font-src 'self' data:",
+      "devCsp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "**/*.mp4",
+          "**/*.mkv",
+          "**/*.mov",
+          "**/*.webm",
+          "**/*.m4v"
+        ]
+      }
     }
   },
   "bundle": {

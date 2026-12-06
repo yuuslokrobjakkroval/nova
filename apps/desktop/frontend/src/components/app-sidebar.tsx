@@ -1,4 +1,4 @@
-import { Circle, Cpu, FolderSync, ListVideo, Moon, MousePointerClick, Server, Sparkles, Sun } from "lucide-react";
+import { Circle, Clapperboard, Cpu, FolderSync, ListVideo, Moon, MousePointerClick, Server, Sparkles, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -19,6 +19,7 @@ interface NavDef {
 const NAV: NavDef[] = isDesktop
   ? [
       { page: "record", icon: <Circle />, label: "Record" },
+      { page: "edit", icon: <Clapperboard />, label: "Edit" },
       { page: "queue", icon: <ListVideo />, label: "Queue" },
       { page: "tracker", icon: <MousePointerClick />, label: "Cursor tracker" },
       { page: "watch", icon: <FolderSync />, label: "Watch folder" },

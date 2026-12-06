@@ -21,6 +21,7 @@ import { addPaths, fail, runDoctor, startTracker, startWatch, useStore } from "@
 import { checkForUpdate, loadVersion } from "@/lib/updater";
 import { addFiles, connectEvents, loadJobs, uploadsBusy } from "@/lib/web";
 import { LoginPage } from "@/pages/login";
+import { EditPage } from "@/pages/edit";
 import { QueuePage } from "@/pages/queue";
 import { RecordPage } from "@/pages/record";
 import { subscribeRecorder } from "@/lib/recorder";
@@ -194,6 +195,7 @@ export default function App() {
         <MobileHeader />
         <main className="flex min-h-0 min-w-0 flex-1">
           {page === "record" && isDesktop && <RecordPage />}
+          {page === "edit" && isDesktop && <EditPage />}
           {page === "queue" && <QueuePage />}
           {page === "tracker" && isDesktop && <TrackerPage />}
           {page === "watch" && isDesktop && <WatchPage />}

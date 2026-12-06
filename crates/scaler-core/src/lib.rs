@@ -12,6 +12,7 @@ pub mod captions;
 pub mod cursor;
 pub mod cuts;
 pub mod doctor;
+pub mod edit;
 pub mod encoder;
 pub mod error;
 mod ffmpeg;

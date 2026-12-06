@@ -20,6 +20,7 @@ use crate::parts::{self, Chapter};
 use crate::preset::{self, Platform, Reframe};
 use crate::probe::{self, MediaInfo};
 use crate::render::{self, Layout, RenderJob};
+use crate::edit::Edit;
 use crate::style::Style;
 use crate::zoom::{self, CameraRect, ZoomSettings};
 
@@ -31,6 +32,9 @@ pub struct Options {
     /// Backdrop, padding, corners, shadow, click rings (see style.rs).
     #[serde(default)]
     pub style: Style,
+    /// Zooms and cuts from the editor (see edit.rs).
+    #[serde(default)]
+    pub edit: Edit,
     /// Cursor log for `Auto`; default `<input stem>.cursor.json` next to the video.
     pub cursor_log: Option<PathBuf>,
     /// Unsharp strength after scaling (0 = off, 0.4 = subtle, 1.0 = strong).
@@ -65,6 +69,7 @@ impl Default for Options {
             reframe: Reframe::default(),
             zoom: ZoomSettings::default(),
             style: Style::default(),
+            edit: Edit::default(),
             cursor_log: None,
             sharpen: 0.4,
             clean_audio: true,
@@ -316,6 +321,15 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         }
         _ => CutPlan::none(info.duration_s),
     };
+    // Parts cut out in the editor.
+    let manual = opts.edit.merged_cuts(info.duration_s);
+    let cuts = if manual.is_empty() {
+        cuts
+    } else {
+        let plan = cuts.without(&manual);
+        on_event(Event::Info(format!("editor: {} part(s) cut, {:.1} s left", manual.len(), plan.output_duration())));
+        plan
+    };
 
     let audio = if !info.has_audio() || dry_run {
         AudioLevel::Unknown
@@ -376,8 +390,13 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
 }
 
 fn load_cursor(input: &Path, opts: &Options, info: &MediaInfo, on_event: &mut dyn FnMut(Event)) -> Result<CursorLog> {
-    let path = match &opts.cursor_log {
-        Some(p) => p.clone(),
+    let found = opts.cursor_log.clone().or_else(|| CursorLog::find_for(input));
+    if found.is_none() && opts.edit.zooms.is_some() {
+        // Zooms placed by hand need no cursor log (they hold where they were aimed).
+        return Ok(CursorLog::new(crate::cursor::Rect { left: 0, top: 0, width: info.width, height: info.height }));
+    }
+    let path = match found {
+        Some(p) => p,
         None => CursorLog::find_for(input).ok_or_else(|| {
             Error::Invalid(format!(
                 "auto-zoom needs a cursor log ({}). Record with `scaler track` running, or use --reframe fit",
@@ -724,7 +743,8 @@ fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Lay
     let frames = (prep.output_duration() * fps).ceil() as usize + 2;
     let log = prep.cursor.as_ref().expect("auto reframe always loads a cursor log");
     let to_source = |t: f64| prep.cuts.to_source(t);
-    let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &opts.zoom);
+    let segs = opts.edit.segments().unwrap_or_else(|| zoom::plan(log, &opts.zoom));
+    let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &segs, &opts.zoom);
     let rings = if opts.style.click_rings {
         let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);
         zoom::click_rings(log, &cams, sw, sh, fg, fps, &to_source, opts.zoom.offset_s)

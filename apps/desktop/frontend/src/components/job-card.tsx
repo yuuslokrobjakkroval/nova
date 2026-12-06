@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   FileText,
+  Clapperboard,
   FolderOpen,
   Loader2,
   MoreHorizontal,
@@ -51,6 +52,7 @@ import { basename, dirname, duration, size, timeLeft } from "@/lib/format";
 import { isDesktop } from "@/lib/platform";
 import { cancelJob, copyText, fail, removeJob, retryJob, useStore } from "@/lib/store";
 import { web } from "@/lib/web";
+import { openInEditor } from "@/lib/editor";
 import type { JobState, JobView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -234,6 +236,11 @@ export function JobCard({ j }: { j: JobView }) {
                 <DropdownMenuItem onSelect={() => void retryJob(j.id)}>
                   <RotateCcw /> {j.state === "done" || j.state === "skipped" ? "Redo with current settings" : "Retry with current settings"}
                 </DropdownMenuItem>
+                {isDesktop && (
+                  <DropdownMenuItem onSelect={() => void openInEditor(j.input)}>
+                    <Clapperboard /> Edit zooms and cuts
+                  </DropdownMenuItem>
+                )}
                 {isDesktop && (
                   <DropdownMenuItem onSelect={act(() => backend.reveal(j.input))}>
                     <Eye /> Show recording

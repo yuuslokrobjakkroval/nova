@@ -20,6 +20,7 @@ import {
   Square,
   Volume2,
   VolumeX,
+  Clapperboard,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ import {
   type WindowInfo,
 } from "@/lib/recorder";
 import { addPaths, fail } from "@/lib/store";
+import { openInEditor } from "@/lib/editor";
 import { cn } from "@/lib/utils";
 import type { Monitor } from "@/lib/types";
 
@@ -550,8 +552,11 @@ function TakeCard() {
         <Button variant="ghost" size="sm" onClick={() => backend.reveal(last.path).catch(fail)}>
           <FolderOpen /> Show
         </Button>
-        <Button size="sm" onClick={() => void addPaths([last.path])}>
+        <Button variant="secondary" size="sm" onClick={() => void addPaths([last.path])}>
           <ListPlus /> Add to queue
+        </Button>
+        <Button size="sm" onClick={() => void openInEditor(last.path)}>
+          <Clapperboard /> Edit
         </Button>
       </div>
     </div>

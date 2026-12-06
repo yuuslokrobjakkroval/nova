@@ -233,6 +233,7 @@ impl JobArgs {
             discord_mb: self.discord_mb,
             cpu: self.cpu,
             force: self.force,
+            edit: None,
             style: scaler_core::style::Style {
                 backdrop: self.background.clone(),
                 padding: self.padding,

@@ -39,4 +39,5 @@ createRoot(document.getElementById("root")!).render(
 // Dev builds: let UI tests drive the store over the DevTools protocol.
 if (import.meta.env.DEV) {
   void import("@/lib/store").then((m) => Object.assign(window, { __store: m.useStore }));
+  void import("@/lib/editor").then((m) => Object.assign(window, { __editor: m }));
 }

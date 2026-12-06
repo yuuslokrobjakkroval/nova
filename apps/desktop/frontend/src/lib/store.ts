@@ -110,7 +110,7 @@ export interface Caps {
   whisper: boolean;
 }
 
-export type Page = "record" | "queue" | "tracker" | "watch" | "system";
+export type Page = "record" | "edit" | "queue" | "tracker" | "watch" | "system";
 
 interface Store {
   page: Page;

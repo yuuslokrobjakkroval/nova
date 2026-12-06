@@ -191,7 +191,8 @@ impl Spring {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The camera rectangle for each output frame. `aspect` is the shape of the view
+/// The camera rectangle for each output frame, for the zooms `segs` (from `plan`, or
+/// edited by hand). `aspect` is the shape of the view
 /// (width / height); `to_source` maps an output time to a source time (they differ once
 /// silences are cut).
 pub fn camera_path(
@@ -202,11 +203,11 @@ pub fn camera_path(
     fps: f64,
     frames: usize,
     to_source: &dyn Fn(f64) -> f64,
+    segs: &[Segment],
     s: &ZoomSettings,
 ) -> Vec<CameraRect> {
     // Widest view of that shape that fits in the source.
     let (ow, oh) = if aspect < src_w / src_h { (src_h * aspect, src_h) } else { (src_w, src_w / aspect) };
-    let segs = plan(log, s);
     let clamp_centre = |c: f64, view: f64, full: f64| c.clamp(view / 2.0, full - view / 2.0);
     let omega = std::f64::consts::TAU / s.pan_response_s.max(0.05);
 
@@ -218,7 +219,7 @@ pub fn camera_path(
 
     for i in 0..frames {
         let t = to_source(i as f64 * dt);
-        let (z, seg) = level(&segs, t, s);
+        let (z, seg) = level(segs, t, s);
         if let Some(k) = seg {
             let g = &segs[k];
             let (vw, vh) = (ow / g.depth, oh / g.depth);
@@ -351,7 +352,7 @@ mod tests {
     fn zooms_in_on_click_then_back_out() {
         let s = ZoomSettings::default();
         let log = log_with_clicks(&[(3000, 2400, 200)]);
-        let path = camera_path(&log, 2560.0, 1440.0, 1.0, 60.0, 60 * 12, &|t| t, &s);
+        let path = camera_path(&log, 2560.0, 1440.0, 1.0, 60.0, 60 * 12, &|t| t, &plan(&log, &s), &s);
 
         // Start: square overview, full height, centred.
         let p0 = path[0];
@@ -374,7 +375,7 @@ mod tests {
     fn landscape_view_keeps_the_source_shape() {
         let s = ZoomSettings::default();
         let log = log_with_clicks(&[(1000, 1280, 720)]);
-        let path = camera_path(&log, 2560.0, 1440.0, 16.0 / 9.0, 30.0, 90, &|t| t, &s);
+        let path = camera_path(&log, 2560.0, 1440.0, 16.0 / 9.0, 30.0, 90, &|t| t, &plan(&log, &s), &s);
         assert!((path[0].w - 2560.0).abs() < 1e-6 && (path[0].h - 1440.0).abs() < 1e-6);
         assert!((path[30].w / path[30].h - 16.0 / 9.0).abs() < 1e-6);
     }
@@ -384,7 +385,7 @@ mod tests {
         let s = ZoomSettings::default();
         let mut log = log_with_clicks(&[]);
         log.moves = (0..100).map(|i| (i * 50, 1280 + (i as i32 % 2) * 400, 720)).collect();
-        let path = camera_path(&log, 2560.0, 1440.0, 1.0, 60.0, 300, &|t| t, &s);
+        let path = camera_path(&log, 2560.0, 1440.0, 1.0, 60.0, 300, &|t| t, &plan(&log, &s), &s);
         assert!(path.iter().all(|r| (r.x - path[0].x).abs() < 1e-9 && (r.w - 1440.0).abs() < 1e-9));
     }
 

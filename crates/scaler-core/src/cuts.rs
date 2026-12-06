@@ -82,6 +82,31 @@ impl CutPlan {
         Self::from_keep(keep, duration)
     }
 
+    /// The same plan with `removed` (sorted, merged source spans) also left out.
+    pub fn without(&self, removed: &[Span]) -> Self {
+        if removed.is_empty() {
+            return self.clone();
+        }
+        let mut keep = Vec::new();
+        for k in &self.keep {
+            let mut start = k.start;
+            for r in removed.iter().filter(|r| r.end > k.start && r.start < k.end) {
+                if r.start > start {
+                    keep.push(Span { start, end: r.start });
+                }
+                start = start.max(r.end);
+            }
+            if k.end > start {
+                keep.push(Span { start, end: k.end });
+            }
+        }
+        keep.retain(|s| s.len() > 0.02);
+        if keep.is_empty() {
+            keep.push(Span { start: 0.0, end: self.source_duration.min(0.5) }); // never an empty video
+        }
+        Self::from_keep(keep, self.source_duration)
+    }
+
     pub fn is_trivial(&self) -> bool {
         self.keep.len() <= 1
     }
@@ -239,6 +264,15 @@ fn intersect(a: &[Span], b: &[Span]) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_cuts_come_out_of_the_kept_spans() {
+        let p = CutPlan::from_removable(&[Span { start: 3.0, end: 6.0 }], 10.0, &CutSettings::default()); // keeps 0-3.3, 5.7-10
+        let q = p.without(&[Span { start: 0.0, end: 1.0 }, Span { start: 8.0, end: 10.0 }]);
+        assert_eq!(q.keep, vec![Span { start: 1.0, end: 3.3 }, Span { start: 5.7, end: 8.0 }]);
+        assert!((q.output_duration() - 4.6).abs() < 1e-9);
+        assert!((q.to_source(0.0) - 1.0).abs() < 1e-9);
+    }
 
     fn sp(start: f64, end: f64) -> Span {
         Span { start, end }

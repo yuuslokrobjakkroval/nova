@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod editor;
 mod record;
 mod watch;
 
@@ -261,6 +262,7 @@ fn main() {
                 }),
         )
         .manage(record::Rec::default())
+        .manage(editor::EditorState::default())
         .setup(|a| {
             let handle = a.handle().clone();
             let queue = Queue::start(
@@ -337,6 +339,12 @@ fn main() {
             record::rec_stop,
             record::rec_pick_region,
             record::rec_region_done,
+            editor::editor_open,
+            editor::editor_auto_zooms,
+            editor::editor_camera,
+            editor::editor_peaks,
+            editor::editor_save,
+            editor::editor_proxy,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Scaler app");

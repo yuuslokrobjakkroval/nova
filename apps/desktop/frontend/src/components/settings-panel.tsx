@@ -77,7 +77,7 @@ function SliderField({
 }
 
 /** The settings themselves; shown in the side panel or, on narrow screens, a drawer. */
-function SettingsBody() {
+export function SettingsBody() {
   const s = useStore((x) => x.settings);
   const set = useStore((x) => x.setSettings);
   const reset = useStore((x) => x.resetSettings);

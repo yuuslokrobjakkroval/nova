@@ -1,6 +1,8 @@
 // Mirrors of the Rust types the backend sends (scaler-core job.rs / queue.rs / doctor.rs,
 // scaler-capture tracker.rs). Field names are the serde names.
 
+import type { Edit } from "./editor";
+
 export type Platform = "tiktok" | "youtube" | "discord";
 export type JobState = "queued" | "running" | "done" | "skipped" | "failed" | "cancelled";
 export type ReframeMode = "auto" | "fit" | "crop";
@@ -97,6 +99,8 @@ export interface JobSpec {
   cpu: boolean;
   force: boolean;
   style: Style;
+  /** Editor zooms and cuts; null: the ones saved next to the recording. */
+  edit?: Edit | null;
 }
 
 /** scaler-core style.rs */

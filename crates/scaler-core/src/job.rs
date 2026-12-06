@@ -13,6 +13,7 @@ use crate::cuts::CutSettings;
 use crate::error::{Error, Result};
 use crate::pipeline::{self, Event, Options, Output, part_path};
 use crate::preset::{Platform, Reframe};
+use crate::edit::Edit;
 use crate::style::Style;
 use crate::zoom::ZoomSettings;
 
@@ -65,6 +66,9 @@ pub struct JobSpec {
     /// Backdrop, padding, corners, shadow, click rings; whether YouTube and Discord get them too.
     #[serde(default)]
     pub style: Style,
+    /// Zooms and cuts from the editor. `None`: whatever is saved next to the recording.
+    #[serde(default)]
+    pub edit: Option<Edit>,
 }
 
 impl Default for JobSpec {
@@ -96,6 +100,7 @@ impl Default for JobSpec {
             cpu: false,
             force: false,
             style: Style::default(),
+            edit: None,
         }
     }
 }
@@ -113,7 +118,8 @@ impl JobSpec {
     }
 
     pub fn reframe_mode(&self, input: &Path) -> ReframeMode {
-        let has_cursor = self.cursor.is_some() || CursorLog::find_for(input).is_some();
+        let edited_zooms = self.edit(input).is_some_and(|e| e.zooms.is_some());
+        let has_cursor = self.cursor.is_some() || CursorLog::find_for(input).is_some() || edited_zooms;
         self.reframe.unwrap_or(if has_cursor { ReframeMode::Auto } else { ReframeMode::Fit })
     }
 
@@ -147,7 +153,13 @@ impl JobSpec {
             chapters: self.chapters,
             chapter_min_s: self.chapter_min,
             style: self.style.clone(),
+            edit: self.edit(input).unwrap_or_default(),
         }
+    }
+
+    /// The editor's changes for `input`: sent with the job, or saved next to the recording.
+    pub fn edit(&self, input: &Path) -> Option<Edit> {
+        self.edit.clone().or_else(|| Edit::load_for(input))
     }
 
     pub fn out_dir(&self, input: &Path) -> PathBuf {

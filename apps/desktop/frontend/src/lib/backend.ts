@@ -45,6 +45,7 @@ export interface Events {
   rec: RecEvent;
   "rec-hotkey": null;
   "region-picked": Area | null;
+  "editor-proxy": number;
 }
 
 export function on<K extends keyof Events>(name: K, handler: (payload: Events[K]) => void): Promise<UnlistenFn> {

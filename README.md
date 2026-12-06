@@ -36,6 +36,16 @@ half-written file removed). The app also runs the **cursor tracker** (start it b
 "Start with Scaler") and can **watch the OBS folder**, queueing each new recording once OBS finishes it.
 Settings are remembered; the OBS password only if you tick "Remember".
 
+**Editor.** Edit (or "Edit" on a fresh take or a queued job) opens a recording with the export look and the
+camera applied, so you see the result before exporting, in 9:16 or 16:9. The timeline has a zoom lane (drag
+to move, drag the edges to resize, double-click or Z to add, Delete to remove), a cut lane (drag to cut a part
+out; X cuts 1 s, `[` and `]` trim to the playhead) and the audio waveform; Ctrl + wheel zooms it, Ctrl+Z undoes.
+Select a zoom while paused to see the whole recording with the zoom's box: drag it to aim, scroll on it for
+depth, or let it follow the cursor. The inspector has the zoom details, the Look settings and the export
+settings. Edits are saved next to the recording as `<name>.scaler.json`, and every export of that recording
+(editor, queue, watch folder, CLI) uses them. Recordings the webview cannot play (HEVC) get a small H.264
+preview copy in the app cache first.
+
 The UI is React + TypeScript with shadcn/ui and Tailwind in `apps/desktop/frontend` (Vite), over the same
 engine as the CLI. A plain `cargo build -p scaler-desktop` debug build loads the dev server at
 `http://localhost:1420` (`npm run dev` in `frontend`); release builds embed `frontend/dist`.
@@ -183,6 +193,7 @@ crates/
     captions.rs    whisper-cli, word grouping, SRT / styled ASS
     cursor.rs      cursor log format (shared with the tracker)
     zoom.rs        clicks -> zoom segments, eased camera path, click rings
+    edit.rs        editor zooms and cuts, saved as <name>.scaler.json
     style.rs       backgrounds, padding, corners, shadow, layout
     render.rs      decode -> composite -> encode frame pipeline
     filters.rs     per-platform video filter graphs
@@ -197,7 +208,7 @@ crates/
   scaler-capture/  Windows input polling, obs-websocket client, cursor tracker, built-in screen recorder
   scaler-cli/      `scaler` command: probe, run, batch, track, doctor
 apps/
-  desktop/         Tauri 2 app: src/ (commands, recorder, watch folder), frontend/ (React + shadcn/ui, also the web UI)
+  desktop/         Tauri 2 app: src/ (commands, recorder, editor, watch folder), frontend/ (React + shadcn/ui, also the web UI)
   server/          Axum web server: src/ (auth, uploads, jobs, web = embedded frontend/dist)
 scripts/
   release.ps1      signed desktop release + latest.json for the in-app updater
