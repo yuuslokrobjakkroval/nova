@@ -34,6 +34,13 @@ export interface Settings {
   cursor_offset: number;
   cpu: boolean;
   force: boolean;
+  // look (scaler-core style.rs)
+  backdrop: string;
+  padding: number;
+  corners: number;
+  shadow: number;
+  click_rings: boolean;
+  style_all: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -58,6 +65,12 @@ export const DEFAULT_SETTINGS: Settings = {
   cursor_offset: 0,
   cpu: false,
   force: false,
+  backdrop: "harbor",
+  padding: 0.05,
+  corners: 0.025,
+  shadow: 0.6,
+  click_rings: true,
+  style_all: true,
 };
 
 export interface UiPrefs {
@@ -97,7 +110,7 @@ export interface Caps {
   whisper: boolean;
 }
 
-export type Page = "queue" | "tracker" | "watch" | "system";
+export type Page = "record" | "queue" | "tracker" | "watch" | "system";
 
 interface Store {
   page: Page;
@@ -141,7 +154,7 @@ interface Store {
 }
 
 export const useStore = create<Store>((set, get) => ({
-  page: "queue",
+  page: isDesktop ? "record" : "queue",
   settings: load("scaler.settings", DEFAULT_SETTINGS),
   ui: load("scaler.ui", DEFAULT_UI),
   jobs: {},
@@ -207,6 +220,14 @@ export const useStore = create<Store>((set, get) => ({
       discord_mb: Number(s.discord_mb),
       cpu: isDesktop && s.cpu,
       force: isDesktop && s.force,
+      style: {
+        backdrop: s.backdrop,
+        padding: Number(s.padding),
+        corners: Number(s.corners),
+        shadow: Number(s.shadow),
+        click_rings: s.click_rings,
+        landscape: s.style_all,
+      },
     };
   },
 

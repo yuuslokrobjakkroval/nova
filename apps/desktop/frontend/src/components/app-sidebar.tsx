@@ -1,9 +1,10 @@
-import { Cpu, FolderSync, ListVideo, Moon, MousePointerClick, Server, Sparkles, Sun } from "lucide-react";
+import { Circle, Cpu, FolderSync, ListVideo, Moon, MousePointerClick, Server, Sparkles, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dot, type Tone } from "@/components/bits";
 import { trackerLook } from "@/pages/tracker";
+import { useRec } from "@/lib/recorder";
 import { isDesktop } from "@/lib/platform";
 import { useStore, type Page } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
@@ -17,6 +18,7 @@ interface NavDef {
 
 const NAV: NavDef[] = isDesktop
   ? [
+      { page: "record", icon: <Circle />, label: "Record" },
       { page: "queue", icon: <ListVideo />, label: "Queue" },
       { page: "tracker", icon: <MousePointerClick />, label: "Cursor tracker" },
       { page: "watch", icon: <FolderSync />, label: "Watch folder" },
@@ -34,6 +36,8 @@ function useNavExtra(page: Page): React.ReactNode {
   const watching = useStore((s) => !!s.watch.folder);
   const caps = useStore((s) => s.caps);
   const update = useStore((s) => s.update.phase === "available");
+  const recording = useRec((s) => s.phase === "recording" || s.phase === "starting" || s.phase === "finishing");
+  if (page === "record" && recording) return <Dot tone="rec" pulse />;
   if (page === "queue" && active > 0)
     return <span className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">{active}</span>;
   if (page === "tracker" && tracker.running) {

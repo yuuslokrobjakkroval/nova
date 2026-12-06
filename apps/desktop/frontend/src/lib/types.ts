@@ -96,6 +96,17 @@ export interface JobSpec {
   discord_mb: number;
   cpu: boolean;
   force: boolean;
+  style: Style;
+}
+
+/** scaler-core style.rs */
+export interface Style {
+  backdrop: string;
+  padding: number;
+  corners: number;
+  shadow: number;
+  click_rings: boolean;
+  landscape: boolean;
 }
 
 export interface Check {

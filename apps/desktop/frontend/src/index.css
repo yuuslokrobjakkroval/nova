@@ -161,6 +161,8 @@
 
 html, body, #root { height: 100%; }
 body { overflow: hidden; -webkit-user-select: none; user-select: none; }
+/* Recording bar and area picker windows: see-through. */
+html.overlay, html.overlay body, html.overlay #root { background: transparent !important; }
 .selectable, input, textarea, pre { -webkit-user-select: text; user-select: text; }
 
 @layer base {

@@ -67,7 +67,7 @@ impl CursorLog {
         Ok(())
     }
 
-    fn normalise(&self, x: i32, y: i32) -> (f64, f64) {
+    pub fn normalise(&self, x: i32, y: i32) -> (f64, f64) {
         let m = &self.monitor;
         (
             ((x - m.left) as f64 / m.width as f64).clamp(0.0, 1.0),

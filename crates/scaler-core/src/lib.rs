@@ -23,6 +23,7 @@ pub mod preset;
 pub mod probe;
 pub mod queue;
 pub mod render;
+pub mod style;
 pub mod zoom;
 
 pub use cursor::CursorLog;

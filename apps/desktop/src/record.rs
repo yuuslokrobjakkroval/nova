@@ -1,0 +1,233 @@
+//! The built-in screen recorder's commands, its floating control bar ("hud" window,
+//! hidden from the recording) and the area picker ("region" window).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use scaler_capture::input::{self, Monitor};
+use scaler_capture::screen::{self, Devices, RecEvent, RecordOptions, ScreenRecorder, WindowInfo};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder};
+
+use crate::{Res, lock};
+
+/// The hotkey that starts and stops recording from anywhere.
+pub const HOTKEY: &str = "CommandOrControl+Shift+F9";
+
+#[derive(Default)]
+pub struct Rec {
+    recorder: Mutex<Option<ScreenRecorder>>,
+    last: Arc<Mutex<Option<RecEvent>>>,
+}
+
+#[derive(Serialize)]
+pub struct Sources {
+    monitors: Vec<Monitor>,
+    windows: Vec<WindowInfo>,
+    devices: Devices,
+    nvenc: bool,
+    folder: Option<PathBuf>,
+}
+
+/// Everything the Record page offers: monitors, windows, microphones, cameras.
+#[tauri::command]
+pub async fn rec_sources(handle: AppHandle) -> Sources {
+    input::init();
+    let devices = tauri::async_runtime::spawn_blocking(screen::devices).await.unwrap_or_default();
+    let nvenc = tauri::async_runtime::spawn_blocking(screen::nvenc_available).await.unwrap_or(false);
+    Sources {
+        monitors: input::monitors(),
+        windows: screen::windows(),
+        devices,
+        nvenc,
+        folder: handle.path().video_dir().ok().map(|d| d.join("Scaler")),
+    }
+}
+
+#[tauri::command]
+pub fn rec_windows() -> Vec<WindowInfo> {
+    screen::windows()
+}
+
+#[derive(Serialize)]
+pub struct RecStatus {
+    running: bool,
+    last: Option<RecEvent>,
+}
+
+#[tauri::command]
+pub fn rec_status(rec: State<'_, Rec>) -> RecStatus {
+    RecStatus { running: lock(&rec.recorder).as_ref().is_some_and(ScreenRecorder::is_running), last: lock(&rec.last).clone() }
+}
+
+#[tauri::command]
+pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>, handle: AppHandle) -> Res<PathBuf> {
+    let mut slot = lock(&rec.recorder);
+    if slot.as_ref().is_some_and(ScreenRecorder::is_running) {
+        return Err("already recording".into());
+    }
+    let hud_monitor = match &opts.source {
+        screen::Source::Monitor { index } => Some(*index),
+        screen::Source::Area { monitor, .. } => Some(*monitor),
+        screen::Source::Window { .. } => None,
+    };
+    // Out of the way before the first frame.
+    if minimize && let Some(w) = handle.get_webview_window("main") {
+        let _ = w.minimize();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let last = rec.last.clone();
+    let h = handle.clone();
+    *lock(&last) = None;
+    let started = ScreenRecorder::start(opts, move |e| {
+        let done = matches!(e, RecEvent::Saved { .. } | RecEvent::Failed { .. });
+        let _ = h.emit("rec", &e);
+        *lock(&last) = Some(e);
+        if done {
+            let h = h.clone();
+            let _ = h.clone().run_on_main_thread(move || finished(&h));
+        }
+    });
+    let r = match started {
+        Ok(r) => r,
+        Err(e) => {
+            finished_window(&handle);
+            return Err(e);
+        }
+    };
+    let path = r.path.clone();
+    *slot = Some(r);
+    drop(slot);
+
+    if let Err(e) = open_hud(&handle, hud_monitor) {
+        eprintln!("recording bar: {e}");
+    }
+    Ok(path)
+}
+
+/// Finish the recording. Returns at once; the "rec" event reports the saved file.
+#[tauri::command]
+pub fn rec_stop(rec: State<'_, Rec>) {
+    if let Some(r) = lock(&rec.recorder).as_ref() {
+        r.request_stop();
+    }
+}
+
+/// After saving (or failing): the bar goes away and Scaler comes back.
+fn finished(handle: &AppHandle) {
+    if let Some(w) = handle.get_webview_window("hud") {
+        let _ = w.close();
+    }
+    finished_window(handle);
+    if let Some(rec) = handle.try_state::<Rec>() {
+        let done = lock(&rec.recorder).take();
+        drop(done); // the thread has finished; this only joins it
+    }
+}
+
+fn finished_window(handle: &AppHandle) {
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Stop on quit, keeping what was recorded.
+pub fn shutdown(handle: &AppHandle) {
+    if let Some(rec) = handle.try_state::<Rec>() {
+        let r = lock(&rec.recorder).take();
+        if let Some(r) = r {
+            r.stop();
+        }
+    }
+}
+
+/// The small bar with the timer and the stop button, at the top of the recorded monitor.
+/// Content protection keeps it out of the recording.
+fn open_hud(handle: &AppHandle, monitor: Option<usize>) -> tauri::Result<()> {
+    if let Some(w) = handle.get_webview_window("hud") {
+        let _ = w.close();
+    }
+    let monitors = input::monitors();
+    let m = monitor
+        .and_then(|i| monitors.get(i))
+        .or_else(|| monitors.iter().find(|m| m.primary))
+        .or(monitors.first())
+        .copied();
+    let w = crate::dev_args(WebviewWindowBuilder::new(handle, "hud", WebviewUrl::default()))
+        .title("Scaler recording")
+        .initialization_script("window.__SCALER_VIEW__ = 'hud';")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let (bw, bh) = ((300.0 * scale) as u32, (56.0 * scale) as u32);
+    w.set_size(PhysicalSize::new(bw, bh))?;
+    if let Some(m) = m {
+        let x = m.rect.left + (m.rect.width as i32 - bw as i32) / 2;
+        w.set_position(PhysicalPosition::new(x, m.rect.top + (16.0 * scale) as i32))?;
+    }
+    w.show()?;
+    Ok(())
+}
+
+// ---- area picker ------------------------------------------------------------------------
+
+/// Cover a monitor with a see-through window where the area to record is dragged out.
+/// The page reports back with `rec_region_done`.
+#[tauri::command]
+pub async fn rec_pick_region(monitor: usize, handle: AppHandle) -> Res<()> {
+    input::init();
+    let m = *input::monitors().get(monitor).ok_or("that monitor is not connected")?;
+    if let Some(w) = handle.get_webview_window("region") {
+        let _ = w.close();
+    }
+    let w = crate::dev_args(WebviewWindowBuilder::new(&handle, "region", WebviewUrl::default()))
+        .title("Select an area")
+        .initialization_script(format!("window.__SCALER_VIEW__ = 'region'; window.__SCALER_MONITOR__ = {monitor};"))
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    w.set_position(PhysicalPosition::new(m.rect.left, m.rect.top)).map_err(|e| e.to_string())?;
+    w.set_size(PhysicalSize::new(m.rect.width, m.rect.height)).map_err(|e| e.to_string())?;
+    w.show().map_err(|e| e.to_string())?;
+    let _ = w.set_focus();
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Area {
+    monitor: usize,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// From the area picker: the chosen area (physical pixels in the monitor), or none if cancelled.
+#[tauri::command]
+pub async fn rec_region_done(area: Option<Area>, handle: AppHandle) -> Res<()> {
+    let _ = handle.emit("region-picked", &area);
+    if let Some(w) = handle.get_webview_window("region") {
+        let _ = w.close();
+    }
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    Ok(())
+}

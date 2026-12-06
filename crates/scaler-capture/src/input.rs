@@ -88,3 +88,22 @@ impl Poller {
         Some(Sample { x: p.x, y: p.y, buttons, key_pressed })
     }
 }
+
+/// Each monitor's handle (for Windows Graphics Capture) and area, in `monitors()` order.
+pub fn monitor_handles() -> Vec<(u64, Rect)> {
+    unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(data as *mut Vec<(u64, Rect)>) };
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if unsafe { GetMonitorInfoW(h, &mut info) } != 0 {
+            let r = info.rcMonitor;
+            list.push((h as usize as u64, Rect { left: r.left, top: r.top, width: (r.right - r.left) as u32, height: (r.bottom - r.top) as u32 }));
+        }
+        1
+    }
+    let mut list: Vec<(u64, Rect)> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(collect), &mut list as *mut Vec<(u64, Rect)> as LPARAM);
+    }
+    list
+}

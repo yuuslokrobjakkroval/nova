@@ -1,10 +1,10 @@
-//! Frame-by-frame renderer for auto-zoom. FFmpeg decodes raw YUV frames into Rust,
-//! Rust crops the moving camera region (sub-pixel accurate, so pans are smooth)
-//! over a blurred background, and a second FFmpeg encodes the result.
+//! Frame-by-frame renderer. FFmpeg decodes raw YUV frames into Rust; Rust places the
+//! moving camera region (sub-pixel accurate, so pans are smooth) over the backdrop, with
+//! rounded corners, a soft shadow and click rings; a second FFmpeg encodes the result.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -15,31 +15,13 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 use crate::cancel;
 use crate::error::{Error, Result};
 use crate::ffmpeg;
-use crate::zoom::CameraRect;
+pub use crate::style::Layout;
+use crate::style::{self, Style};
+use crate::zoom::{CameraRect, Ring};
 
+/// The vertical (TikTok) frame.
 pub const OUT_W: u32 = 1080;
 pub const OUT_H: u32 = 1920;
-const BG_W: usize = 270;
-const BG_H: usize = 480;
-
-/// Where the zoomed window sits in the vertical frame. It always spans the full width.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Layout {
-    pub fg_h: u32,
-    pub fg_y: u32,
-}
-
-impl Layout {
-    pub fn vertical(window_aspect: f64) -> Self {
-        let fg_h = (even(OUT_W as f64 / window_aspect) as u32).min(OUT_H);
-        let fg_y = ((OUT_H - fg_h) / 2) & !1;
-        Layout { fg_h, fg_y }
-    }
-}
-
-fn even(v: f64) -> f64 {
-    ((v / 2.0).round() * 2.0).max(2.0)
-}
 
 #[derive(Debug, Clone, Copy)]
 struct Dims {
@@ -63,15 +45,9 @@ fn err<E: std::fmt::Display>(e: E) -> Error {
     Error::Invalid(format!("frame resize failed: {e}"))
 }
 
-fn resize_plane(
-    rz: &mut Resizer,
-    src: &[u8],
-    (sw, sh): (usize, usize),
-    crop: (f64, f64, f64, f64),
-    dst: &mut [u8],
-    (dw, dh): (usize, usize),
-    alg: ResizeAlg,
-) -> Result<()> {
+type Rect4 = (f64, f64, f64, f64);
+
+fn resize_plane(rz: &mut Resizer, src: &[u8], (sw, sh): (usize, usize), crop: Rect4, dst: &mut [u8], (dw, dh): (usize, usize), alg: ResizeAlg) -> Result<()> {
     let src = ImageRef::new(sw as u32, sh as u32, src, PixelType::U8).map_err(err)?;
     let mut dst = Image::from_slice_u8(dw as u32, dh as u32, dst, PixelType::U8).map_err(err)?;
     let opts = ResizeOptions::new().resize_alg(alg).crop(crop.0, crop.1, crop.2, crop.3);
@@ -79,7 +55,7 @@ fn resize_plane(
 }
 
 /// Separable box blur, edges clamped. Two passes look close to a Gaussian.
-fn box_blur(p: &mut [u8], w: usize, h: usize, r: usize, tmp: &mut Vec<u8>) {
+pub(crate) fn box_blur(p: &mut [u8], w: usize, h: usize, r: usize, tmp: &mut Vec<u8>) {
     tmp.resize(p.len(), 0);
     let div = (2 * r + 1) as u32;
     for _ in 0..2 {
@@ -105,40 +81,154 @@ fn box_blur(p: &mut [u8], w: usize, h: usize, r: usize, tmp: &mut Vec<u8>) {
     }
 }
 
+const BILINEAR: ResizeAlg = ResizeAlg::Convolution(FilterType::Bilinear);
+const LANCZOS: ResizeAlg = ResizeAlg::Convolution(FilterType::Lanczos3);
+
+struct PlaneWork {
+    rz: Resizer,
+    small: Vec<u8>,
+    tmp: Vec<u8>,
+    fg: Vec<u8>,
+}
+
+impl PlaneWork {
+    fn new() -> Self {
+        PlaneWork { rz: Resizer::new(), small: Vec::new(), tmp: Vec::new(), fg: Vec::new() }
+    }
+}
+
+/// Everything about one plane (luma, or one chroma plane at half size) that stays the same between frames.
+struct PlaneSpec {
+    src: (usize, usize),
+    out: (usize, usize),
+    /// Where the camera view goes: x, y, w, h.
+    fg: (usize, usize, usize, usize),
+    /// A static backdrop with the shadow already in it; `None` = blurred screen.
+    backdrop: Option<Vec<u8>>,
+    /// Blurred screen: the source region it comes from, its small size, blur radius.
+    bg_crop: Rect4,
+    bg_small: (usize, usize),
+    blur_r: usize,
+    chroma: bool,
+    /// Rounded corners: coverage of the top-left corner, `radius`² values.
+    corner: Vec<u8>,
+    radius: usize,
+    /// Blurred screen only: how much to darken each pixel for the shadow.
+    shadow: Option<Vec<u8>>,
+}
+
+fn darken(v: u8, f: u8, chroma: bool) -> u8 {
+    if chroma {
+        (128 + ((v as i32 - 128) * (510 - f as i32)) / 510) as u8
+    } else {
+        (v as i32 - ((v as i32 - 16).max(0) * f as i32) / 255) as u8
+    }
+}
+
+impl PlaneSpec {
+    fn tone(&self, v: u8) -> u8 {
+        if self.chroma { (128.0 + (v as f32 - 128.0) * 0.85) as u8 } else { v.saturating_sub(20).max(16) }
+    }
+
+    fn compose(&self, work: &mut PlaneWork, src: &[u8], cam: Rect4, out: &mut [u8]) -> Result<()> {
+        let (ow, oh) = self.out;
+        let (fx, fy, fw, fh) = self.fg;
+        if (fx, fy, fw, fh) != (0, 0, ow, oh) {
+            match &self.backdrop {
+                Some(p) => out.copy_from_slice(p),
+                None => {
+                    let (bw, bh) = self.bg_small;
+                    work.small.resize(bw * bh, 0);
+                    resize_plane(&mut work.rz, src, self.src, self.bg_crop, &mut work.small, (bw, bh), BILINEAR)?;
+                    box_blur(&mut work.small, bw, bh, self.blur_r, &mut work.tmp);
+                    for i in 0..work.small.len() {
+                        work.small[i] = self.tone(work.small[i]);
+                    }
+                    if fw == ow && self.radius == 0 && self.shadow.is_none() {
+                        // Only the bands above and below show: resize just those rows.
+                        let k = bh as f64 / oh as f64;
+                        let (top, rest) = out.split_at_mut(fy * ow);
+                        let bottom = &mut rest[fh * ow..];
+                        for (band, y0, rows) in [(top, 0, fy), (bottom, fy + fh, oh - fy - fh)] {
+                            if rows > 0 {
+                                let crop = (0.0, y0 as f64 * k, bw as f64, rows as f64 * k);
+                                resize_plane(&mut work.rz, &work.small, (bw, bh), crop, band, (ow, rows), BILINEAR)?;
+                            }
+                        }
+                    } else {
+                        resize_plane(&mut work.rz, &work.small, (bw, bh), (0.0, 0.0, bw as f64, bh as f64), out, (ow, oh), BILINEAR)?;
+                        if let Some(m) = &self.shadow {
+                            for (v, &f) in out.iter_mut().zip(m) {
+                                if f > 0 {
+                                    *v = darken(*v, f, self.chroma);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let (sw, sh) = self.src;
+        let identity = (fw, fh) == (sw, sh) && cam.0.abs() < 1e-9 && cam.1.abs() < 1e-9 && (cam.2 - sw as f64).abs() < 1e-9 && (cam.3 - sh as f64).abs() < 1e-9;
+        if fw == ow && self.radius == 0 {
+            // The view spans the full width: write straight into the output rows.
+            let rows = &mut out[fy * ow..(fy + fh) * ow];
+            if identity {
+                rows.copy_from_slice(&src[..fw * fh]);
+                return Ok(());
+            }
+            return resize_plane(&mut work.rz, src, self.src, cam, rows, (fw, fh), LANCZOS);
+        }
+        work.fg.resize(fw * fh, 0);
+        if identity {
+            work.fg.copy_from_slice(&src[..fw * fh]);
+        } else {
+            resize_plane(&mut work.rz, src, self.src, cam, &mut work.fg, (fw, fh), LANCZOS)?;
+        }
+        let r = self.radius.min(fw / 2).min(fh / 2);
+        for y in 0..fh {
+            let dst = &mut out[(fy + y) * ow + fx..(fy + y) * ow + fx + fw];
+            let row = &work.fg[y * fw..(y + 1) * fw];
+            let cy = if y < r { Some(y) } else if y >= fh - r { Some(fh - 1 - y) } else { None };
+            match cy {
+                None => dst.copy_from_slice(row),
+                Some(cy) => {
+                    dst[r..fw - r].copy_from_slice(&row[r..fw - r]);
+                    let blend = |b: u8, f: u8, m: u8| ((b as u32 * (255 - m as u32) + f as u32 * m as u32 + 127) / 255) as u8;
+                    for x in 0..r {
+                        let m = self.corner[cy * self.radius + x];
+                        dst[x] = blend(dst[x], row[x], m);
+                        let xr = fw - 1 - x;
+                        dst[xr] = blend(dst[xr], row[xr], m);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Builds one output frame from one source frame. Keeps its scratch buffers between frames.
 pub struct Compositor {
     src: Dims,
     out: Dims,
     layout: Layout,
-    bg_crop: (f64, f64, f64, f64),
-    luma: PlaneWork,
-    chroma: PlaneWork,
+    luma: (PlaneSpec, PlaneWork),
+    u: (PlaneSpec, PlaneWork),
+    v: (PlaneSpec, PlaneWork),
     /// A small private pool: using every core starves the ffmpeg decoder running
     /// alongside, and one preempted chunk stalls the whole frame (measured: 39 fps
     /// with 16 threads, 120+ fps with 4).
     pool: rayon::ThreadPool,
 }
 
-struct PlaneWork {
-    rz: Resizer,
-    small: Vec<u8>,
-    tmp: Vec<u8>,
-}
-
-impl PlaneWork {
-    fn new() -> Self {
-        PlaneWork { rz: Resizer::new(), small: Vec::new(), tmp: Vec::new() }
-    }
-}
-
-const BILINEAR: ResizeAlg = ResizeAlg::Convolution(FilterType::Bilinear);
-const LANCZOS: ResizeAlg = ResizeAlg::Convolution(FilterType::Lanczos3);
-
 impl Compositor {
-    pub fn new(src_w: u32, src_h: u32, layout: Layout) -> Self {
+    pub fn new(src_w: u32, src_h: u32, layout: Layout, look: &Style) -> Result<Self> {
         let (sw, sh) = (src_w as f64, src_h as f64);
-        // Background: the 9:16 slice from the middle of the screen, blurred.
-        let target = OUT_W as f64 / OUT_H as f64;
+        let (ow, oh) = (layout.out_w as usize, layout.out_h as usize);
+        // Blurred screen: the output-shaped slice from the middle of the screen.
+        let target = ow as f64 / oh as f64;
         let bg_crop = if sw / sh > target {
             let w = sh * target;
             ((sw - w) / 2.0, 0.0, w, sh)
@@ -146,13 +236,61 @@ impl Compositor {
             let h = sw / target;
             (0.0, (sh - h) / 2.0, sw, h)
         };
-        Compositor {
-            src: Dims { w: src_w as usize, h: src_h as usize },
-            out: Dims { w: OUT_W as usize, h: OUT_H as usize },
-            layout,
+        let bg_small = ((ow / 4) & !1, (oh / 4) & !1);
+        let blur_r = ((bg_small.0.min(bg_small.1) as f64 * 10.0 / 270.0).round() as usize).max(2);
+
+        let radius = layout.corner_radius(look) as usize;
+        let fills = layout.fills();
+        let shadow = (!fills && look.shadow > 0.0).then(|| style::shadow_map(&layout, radius as u32, look.shadow));
+        let shadow_c = shadow.as_ref().map(|m| style::half(m, ow, oh));
+        let mut statics = if fills { None } else { style::backdrop_planes(look.parsed_backdrop()?, ow, oh) };
+        // A static backdrop: put the shadow in once.
+        if let (Some(planes), Some(m), Some(mc)) = (statics.as_mut(), &shadow, &shadow_c) {
+            planes[0].iter_mut().zip(m).for_each(|(v, &f)| *v = darken(*v, f, false));
+            for p in &mut planes[1..] {
+                p.iter_mut().zip(mc).for_each(|(v, &f)| *v = darken(*v, f, true));
+            }
+        }
+        let blurred = statics.is_none();
+        let [by, bu, bv] = match statics {
+            Some([a, b, c]) => [Some(a), Some(b), Some(c)],
+            None => [None, None, None],
+        };
+        let fg = (layout.fg_x as usize, layout.fg_y as usize, layout.fg_w as usize, layout.fg_h as usize);
+        let half4 = |r: Rect4| (r.0 / 2.0, r.1 / 2.0, r.2 / 2.0, r.3 / 2.0);
+        let chroma_spec = |backdrop: Option<Vec<u8>>| PlaneSpec {
+            src: (src_w as usize / 2, src_h as usize / 2),
+            out: (ow / 2, oh / 2),
+            fg: (fg.0 / 2, fg.1 / 2, fg.2 / 2, fg.3 / 2),
+            backdrop,
+            bg_crop: half4(bg_crop),
+            bg_small: (bg_small.0 / 2, bg_small.1 / 2),
+            blur_r: (blur_r / 2).max(1),
+            chroma: true,
+            corner: style::corner_mask(radius / 2),
+            radius: radius / 2,
+            shadow: if blurred { shadow_c.clone() } else { None },
+        };
+        let luma = PlaneSpec {
+            src: (src_w as usize, src_h as usize),
+            out: (ow, oh),
+            fg,
+            backdrop: by,
             bg_crop,
-            luma: PlaneWork::new(),
-            chroma: PlaneWork::new(),
+            bg_small,
+            blur_r,
+            chroma: false,
+            corner: style::corner_mask(radius),
+            radius,
+            shadow: if blurred { shadow } else { None },
+        };
+        Ok(Compositor {
+            src: Dims { w: src_w as usize, h: src_h as usize },
+            out: Dims { w: ow, h: oh },
+            layout,
+            luma: (luma, PlaneWork::new()),
+            u: (chroma_spec(bu), PlaneWork::new()),
+            v: (chroma_spec(bv), PlaneWork::new()),
             pool: {
                 let n = std::thread::available_parallelism().map_or(4, |n| n.get());
                 rayon::ThreadPoolBuilder::new()
@@ -161,7 +299,7 @@ impl Compositor {
                     .build()
                     .expect("thread pool")
             },
-        }
+        })
     }
 
     pub fn src_frame_len(&self) -> usize {
@@ -172,65 +310,64 @@ impl Compositor {
         self.out.frame_len()
     }
 
-    pub fn compose(&mut self, src: &[u8], cam: CameraRect, out: &mut [u8]) -> Result<()> {
-        let (s, o, l, bg) = (self.src, self.out, self.layout, self.bg_crop);
+    pub fn compose(&mut self, src: &[u8], cam: CameraRect, rings: &[Ring], out: &mut [u8]) -> Result<()> {
+        let (s, o) = (self.src, self.out);
         let (sy, sc) = src.split_at(s.y_len());
         let (su, sv) = sc.split_at(s.c_len());
         let (oy, oc) = out.split_at_mut(o.y_len());
         let (ou, ov) = oc.split_at_mut(o.c_len());
-        let cam_full = (cam.x, cam.y, cam.w, cam.h);
-        let half = |r: (f64, f64, f64, f64)| (r.0 / 2.0, r.1 / 2.0, r.2 / 2.0, r.3 / 2.0);
-        let (luma, chroma) = (&mut self.luma, &mut self.chroma);
-        let (cw, ch, ocw, och) = (s.w / 2, s.h / 2, o.w / 2, o.h / 2);
-        let desat = |v: u8| (128.0 + (v as f32 - 128.0) * 0.85) as u8;
+        let full = (cam.x, cam.y, cam.w, cam.h);
+        let half = (cam.x / 2.0, cam.y / 2.0, cam.w / 2.0, cam.h / 2.0);
+        let (luma, u, v) = (&mut self.luma, &mut self.u, &mut self.v);
 
         // Luma and chroma are independent; the resizer also splits each plane across the pool.
-        let (y, uv) = self.pool.install(|| {
+        let (ry, ruv) = self.pool.install(|| {
             rayon::join(
-                || Self::plane(luma, sy, (s.w, s.h), oy, (o.w, o.h), bg, cam_full, l.fg_y as usize, l.fg_h as usize, 10, |v| v.saturating_sub(20).max(16)),
+                || luma.0.compose(&mut luma.1, sy, full, oy),
                 || -> Result<()> {
-                    Self::plane(chroma, su, (cw, ch), ou, (ocw, och), half(bg), half(cam_full), l.fg_y as usize / 2, l.fg_h as usize / 2, 5, desat)?;
-                    Self::plane(chroma, sv, (cw, ch), ov, (ocw, och), half(bg), half(cam_full), l.fg_y as usize / 2, l.fg_h as usize / 2, 5, desat)
+                    u.0.compose(&mut u.1, su, half, ou)?;
+                    v.0.compose(&mut v.1, sv, half, ov)
                 },
             )
         });
-        y.and(uv)
-    }
+        ry.and(ruv)?;
 
-    #[allow(clippy::too_many_arguments)]
-    fn plane(
-        work: &mut PlaneWork,
-        src: &[u8],
-        (sw, sh): (usize, usize),
-        out: &mut [u8],
-        (ow, oh): (usize, usize),
-        bg_crop: (f64, f64, f64, f64),
-        cam: (f64, f64, f64, f64),
-        fg_y: usize,
-        fg_h: usize,
-        blur_r: usize,
-        tone: impl Fn(u8) -> u8,
-    ) -> Result<()> {
-        // A plane is either luma (scale 1) or chroma (half size); the bg buffer follows.
-        let (bw, bh) = if ow == OUT_W as usize { (BG_W, BG_H) } else { (BG_W / 2, BG_H / 2) };
-        if fg_h < oh {
-            work.small.resize(bw * bh, 0);
-            resize_plane(&mut work.rz, src, (sw, sh), bg_crop, &mut work.small, (bw, bh), BILINEAR)?;
-            box_blur(&mut work.small, bw, bh, blur_r, &mut work.tmp);
-            work.small.iter_mut().for_each(|v| *v = tone(*v));
-            // Only the bands above and below the window show background: resize just those rows.
-            let k = bh as f64 / oh as f64;
-            let (top, rest) = out.split_at_mut(fg_y * ow);
-            let bottom = &mut rest[fg_h * ow..];
-            for (band, y0, rows) in [(top, 0, fg_y), (bottom, fg_y + fg_h, oh - fg_y - fg_h)] {
-                if rows > 0 {
-                    let crop = (0.0, y0 as f64 * k, bw as f64, rows as f64 * k);
-                    resize_plane(&mut work.rz, &work.small, (bw, bh), crop, band, (ow, rows), BILINEAR)?;
-                }
+        let l = self.layout;
+        let clip = (l.fg_x as f64, l.fg_y as f64, (l.fg_x + l.fg_w) as f64, (l.fg_y + l.fg_h) as f64);
+        for r in rings {
+            draw_ring(oy, o.w, o.h, *r, 1.0, clip, false);
+            let rc = Ring { x: r.x / 2.0, y: r.y / 2.0, r: r.r / 2.0, alpha: r.alpha };
+            let cc = (clip.0 / 2.0, clip.1 / 2.0, clip.2 / 2.0, clip.3 / 2.0);
+            draw_ring(ou, o.w / 2, o.h / 2, rc, 0.5, cc, true);
+            draw_ring(ov, o.w / 2, o.h / 2, rc, 0.5, cc, true);
+        }
+        Ok(())
+    }
+}
+
+/// A white ring with a faint dark edge and a light fill, anti-aliased, clipped to `clip`.
+fn draw_ring(p: &mut [u8], w: usize, h: usize, ring: Ring, scale: f64, clip: Rect4, chroma: bool) {
+    let thick = (ring.r * 0.14).max(2.0 * scale);
+    let reach = ring.r + thick * 2.0 + 1.0;
+    let x0 = (ring.x - reach).max(clip.0).max(0.0) as usize;
+    let y0 = (ring.y - reach).max(clip.1).max(0.0) as usize;
+    let x1 = ((ring.x + reach).min(clip.2).min(w as f64)) as usize;
+    let y1 = ((ring.y + reach).min(clip.3).min(h as f64)) as usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = ((x as f64 + 0.5 - ring.x).powi(2) + (y as f64 + 0.5 - ring.y).powi(2)).sqrt();
+            let line = (thick / 2.0 + 0.5 - (d - ring.r).abs()).clamp(0.0, 1.0);
+            let edge = (thick / 2.0 + 0.5 - (d - ring.r - thick).abs()).clamp(0.0, 1.0) * 0.35;
+            let fill = if d < ring.r { 0.16 } else { 0.0 };
+            let v = &mut p[y * w + x];
+            let toward = |v: u8, t: f64, a: f64| (v as f64 + (t - v as f64) * a).round().clamp(0.0, 255.0) as u8;
+            if chroma {
+                *v = toward(*v, 128.0, (line + fill).min(1.0) * ring.alpha);
+            } else {
+                *v = toward(*v, 16.0, edge * ring.alpha);
+                *v = toward(*v, 235.0, (line + fill).min(1.0) * ring.alpha);
             }
         }
-        let rows = &mut out[fg_y * ow..(fg_y + fg_h) * ow];
-        resize_plane(&mut work.rz, src, (sw, sh), cam, rows, (ow, fg_h), LANCZOS)
     }
 }
 
@@ -250,7 +387,12 @@ pub struct RenderJob<'a> {
     /// Codec args through to the output path.
     pub encode_tail: Vec<String>,
     pub layout: Layout,
+    pub style: &'a Style,
     pub cams: &'a [CameraRect],
+    /// Click rings per output frame (may be shorter than `cams`, or empty).
+    pub rings: &'a [Vec<Ring>],
+    /// YouTube chapters (ffmetadata), added as input 2.
+    pub chapters: Option<PathBuf>,
 }
 
 // Frames travel over loopback TCP, not stdio pipes: Windows anonymous pipes move
@@ -269,11 +411,16 @@ pub fn encode_args(job: &RenderJob, script: &Path, from: &str) -> Result<Vec<Str
     let mut a: Vec<String> = vec![
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostats".into(), "-y".into(),
         "-f".into(), "rawvideo".into(), "-pix_fmt".into(), "yuv420p".into(),
-        "-video_size".into(), format!("{OUT_W}x{OUT_H}"), "-framerate".into(), format!("{:.6}", job.fps),
+        "-video_size".into(), format!("{}x{}", job.layout.out_w, job.layout.out_h), "-framerate".into(), format!("{:.6}", job.fps),
         "-i".into(), from.into(),
         "-i".into(), ffmpeg::path_arg(job.input)?,
-        "-/filter_complex".into(), ffmpeg::path_arg(script)?,
     ];
+    if let Some(c) = &job.chapters {
+        a.extend(["-f".into(), "ffmetadata".into(), "-i".into(), ffmpeg::path_arg(c)?]);
+    }
+    a.extend([
+        "-/filter_complex".into(), ffmpeg::path_arg(script)?,
+    ]);
     if job.encode_audio_graph.is_some() {
         a.extend(["-/filter_complex".into(), ffmpeg::path_arg(&script.with_extension("audio.txt"))?]);
     }
@@ -324,7 +471,7 @@ pub fn render(job: &RenderJob, on_progress: &mut dyn FnMut(f64)) -> Result<()> {
         }
     };
 
-    let mut comp = Compositor::new(job.src_w, job.src_h, job.layout);
+    let mut comp = Compositor::new(job.src_w, job.src_h, job.layout, job.style)?;
     let (in_len, out_len) = (comp.src_frame_len(), comp.out_frame_len());
 
     // Reader -> main (composite) -> writer, with recycled buffers.
@@ -379,7 +526,8 @@ pub fn render(job: &RenderJob, on_progress: &mut dyn FnMut(f64)) -> Result<()> {
         let cam = job.cams[i.min(job.cams.len() - 1)];
         let Ok(mut out) = out_free_rx.recv() else { break };
         let t2 = Instant::now();
-        if let Err(e) = comp.compose(&frame, cam, &mut out) {
+        let rings = job.rings.get(i).map(Vec::as_slice).unwrap_or(&[]);
+        if let Err(e) = comp.compose(&frame, cam, rings, &mut out) {
             result = Err(e);
             break;
         }
@@ -459,11 +607,8 @@ fn accept_from(l: &TcpListener, child: &mut Child) -> Result<TcpStream> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn layouts() {
-        assert_eq!(Layout::vertical(1.0), Layout { fg_h: 1080, fg_y: 420 });
-        assert_eq!(Layout::vertical(16.0 / 9.0), Layout { fg_h: 608, fg_y: 656 });
-        assert_eq!(Layout::vertical(9.0 / 16.0), Layout { fg_h: 1920, fg_y: 0 });
+    fn vertical(aspect: f64) -> Layout {
+        Layout::new(OUT_W, OUT_H, aspect, 0.0)
     }
 
     #[test]
@@ -487,40 +632,90 @@ mod tests {
         let (sw, sh) = (2560usize, 1440usize);
         let src: Vec<u8> = (0..sw * sh * 3 / 2).map(|i| (i * 7 % 251) as u8).collect();
         let n = 120;
-        for (label, aspect, w) in [("square, overview", 1.0, 1440.0), ("square, zoomed  ", 1.0, 800.0), ("9:16 (no bg)    ", 9.0 / 16.0, 810.0)] {
-            let mut c = Compositor::new(sw as u32, sh as u32, Layout::vertical(aspect));
+        let plain = Style::default();
+        let look = Style { backdrop: "harbor".into(), padding: 0.05, corners: 0.02, shadow: 0.6, ..Style::default() };
+        let cases = [
+            ("vertical square, overview  ", vertical(1.0), 1440.0, &plain),
+            ("vertical square, zoomed    ", vertical(1.0), 800.0, &plain),
+            ("vertical, padded gradient  ", Layout::new(OUT_W, OUT_H, 1.0, 0.05), 800.0, &look),
+            ("1440p, full frame (copy)   ", Layout::new(2560, 1440, 16.0 / 9.0, 0.0), 2560.0, &plain),
+            ("1440p, zoomed              ", Layout::new(2560, 1440, 16.0 / 9.0, 0.0), 1400.0, &plain),
+            ("1440p, padded gradient     ", Layout::new(2560, 1440, 16.0 / 9.0, 0.05), 1400.0, &look),
+        ];
+        for (label, layout, w, st) in cases {
+            let mut c = Compositor::new(sw as u32, sh as u32, layout, st).unwrap();
             let mut out = vec![0u8; c.out_frame_len()];
-            let h = w / aspect;
+            let h = w / layout.aspect();
             let t = std::time::Instant::now();
             for i in 0..n {
-                let x = 100.0 + i as f64 * 1.37;
-                c.compose(&src, CameraRect { x, y: 0.0, w, h: h.min(1440.0) }, &mut out).unwrap();
+                let x = if w >= sw as f64 { 0.0 } else { 100.0 + i as f64 * 1.37 };
+                c.compose(&src, CameraRect { x, y: 0.0, w, h: h.min(1440.0) }, &[], &mut out).unwrap();
             }
             let el = t.elapsed().as_secs_f64();
             println!("compose {label}: {:.2} ms/frame, {:.0} fps", el * 1000.0 / n as f64, n as f64 / el);
         }
     }
 
-    #[test]
-    fn composes_a_frame() {
-        // Source: left half black, right half white (luma), neutral chroma.
-        let (sw, sh) = (640usize, 360usize);
+    /// Source: left half black, right half white (luma), neutral chroma.
+    fn half_and_half(sw: usize, sh: usize) -> Vec<u8> {
         let mut src = vec![128u8; sw * sh * 3 / 2];
         for y in 0..sh {
             for x in 0..sw {
                 src[y * sw + x] = if x < sw / 2 { 16 } else { 235 };
             }
         }
-        let layout = Layout::vertical(1.0);
-        let mut c = Compositor::new(sw as u32, sh as u32, layout);
+        src
+    }
+
+    #[test]
+    fn composes_a_frame() {
+        let (sw, sh) = (640usize, 360usize);
+        let src = half_and_half(sw, sh);
+        let layout = vertical(1.0);
+        let mut c = Compositor::new(sw as u32, sh as u32, layout, &Style::default()).unwrap();
         let mut out = vec![0u8; c.out_frame_len()];
         // Camera on the white right-hand side.
-        c.compose(&src, CameraRect { x: 400.0, y: 60.0, w: 200.0, h: 200.0 }, &mut out).unwrap();
+        c.compose(&src, CameraRect { x: 400.0, y: 60.0, w: 200.0, h: 200.0 }, &[], &mut out).unwrap();
         let ow = OUT_W as usize;
         let centre = out[(layout.fg_y as usize + 540) * ow + 540];
         assert!(centre > 225, "fg centre {centre}");
         // Background rows exist above the window and are darkened.
         let top = out[10 * ow + 1000];
         assert!(top < 235, "bg {top}");
+    }
+
+    #[test]
+    fn padded_look_has_backdrop_round_corners_and_shadow() {
+        let (sw, sh) = (640usize, 360usize);
+        let src = vec![235u8; sw * sh * 3 / 2]; // white everywhere (chroma 235 too, fine for luma checks)
+        let look = Style { backdrop: "#000000".into(), padding: 0.1, corners: 0.08, shadow: 1.0, ..Style::default() };
+        let l = Layout::new(1280, 720, 16.0 / 9.0, 0.1);
+        let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
+        let mut out = vec![0u8; c.out_frame_len()];
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[], &mut out).unwrap();
+        let ow = 1280usize;
+        let at = |x: u32, y: u32| out[y as usize * ow + x as usize];
+        assert_eq!(at(5, 5), 16, "black backdrop");
+        assert!(at(l.fg_x + l.fg_w / 2, l.fg_y + l.fg_h / 2) > 230, "recording in the middle");
+        assert!(at(l.fg_x, l.fg_y) < 60, "rounded corner shows the backdrop");
+        assert!(at(l.fg_x + 40, l.fg_y + 1) > 200, "top edge away from the corner is the recording");
+    }
+
+    #[test]
+    fn blurred_backdrop_with_padding_and_rings() {
+        let (sw, sh) = (640usize, 360usize);
+        let src = half_and_half(sw, sh);
+        let look = Style { padding: 0.08, corners: 0.03, shadow: 0.5, ..Style::default() };
+        let l = Layout::new(1280, 720, 16.0 / 9.0, 0.08);
+        let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
+        let mut out = vec![0u8; c.out_frame_len()];
+        let ring = Ring { x: (l.fg_x + l.fg_w / 4) as f64, y: (l.fg_y + l.fg_h / 2) as f64, r: 30.0, alpha: 1.0 };
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[ring], &mut out).unwrap();
+        let ow = 1280usize;
+        // The ring brightens the black left half on its circle.
+        let on_ring = out[ring.y as usize * ow + (ring.x + 30.0) as usize];
+        assert!(on_ring > 150, "ring {on_ring}");
+        // Blurred backdrop at the far left edge is dark-ish but not pure black-level everywhere.
+        assert!(out[360 * ow + 2] < 120);
     }
 }

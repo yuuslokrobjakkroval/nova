@@ -7,6 +7,15 @@ import App from "./App";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isDesktop } from "@/lib/platform";
+import { Hud } from "@/overlays/hud";
+import { RegionPicker } from "@/overlays/region";
+
+// The recording bar and the area picker are extra windows of the same app.
+const view = (window as unknown as { __SCALER_VIEW__?: string }).__SCALER_VIEW__;
+if (view) {
+  document.documentElement.classList.add("overlay");
+  document.title = view === "hud" ? "Scaler recording" : "Select an area";
+}
 
 // Desktop app: no browser context menu, except on text people may want to copy.
 if (isDesktop) {
@@ -20,8 +29,8 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
       <TooltipProvider delayDuration={300}>
-        <App />
-        <Toaster position="bottom-right" richColors closeButton />
+        {view === "hud" ? <Hud /> : view === "region" ? <RegionPicker /> : <App />}
+        {!view && <Toaster position="bottom-right" richColors closeButton />}
       </TooltipProvider>
     </ThemeProvider>
   </StrictMode>,

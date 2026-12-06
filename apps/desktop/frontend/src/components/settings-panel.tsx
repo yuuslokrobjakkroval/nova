@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
+import { LookSection } from "@/components/look-section";
 import { backend } from "@/lib/backend";
 import { PLATFORMS } from "@/lib/format";
 import { fail, useStore, type Reframe } from "@/lib/store";
@@ -269,6 +270,12 @@ function SettingsBody() {
               </div>
             </SubControl>
           )}
+        </Section>
+
+        <Separator />
+
+        <Section title="Look">
+          <LookSection />
         </Section>
 
         <Separator />

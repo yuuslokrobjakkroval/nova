@@ -163,6 +163,31 @@ pub struct JobArgs {
     #[arg(short, long)]
     pub force: bool,
 
+    /// What is behind the recording: blur (the screen, blurred), a gradient
+    /// (harbor, ember, slate, moss, rose, sand) or a colour like #3E4A4F.
+    #[arg(long, default_value = "blur")]
+    pub background: String,
+
+    /// Space around the recording, as a fraction of the short side (0 to 0.15).
+    #[arg(long, default_value_t = 0.0)]
+    pub padding: f64,
+
+    /// Rounded corners, as a fraction of the recording's short side (0 to 0.1).
+    #[arg(long, default_value_t = 0.0)]
+    pub corners: f64,
+
+    /// Drop shadow strength under the recording (0 to 1; needs padding).
+    #[arg(long, default_value_t = 0.0)]
+    pub shadow: f64,
+
+    /// Draw a ring on every click (auto-zoom only).
+    #[arg(long)]
+    pub click_rings: bool,
+
+    /// Give YouTube and Discord exports the same look and auto-zoom (otherwise they are the plain recording, scaled).
+    #[arg(long)]
+    pub style_all: bool,
+
     /// Print the ffmpeg commands without running them.
     #[arg(long)]
     pub dry_run: bool,
@@ -208,6 +233,14 @@ impl JobArgs {
             discord_mb: self.discord_mb,
             cpu: self.cpu,
             force: self.force,
+            style: scaler_core::style::Style {
+                backdrop: self.background.clone(),
+                padding: self.padding,
+                corners: self.corners,
+                shadow: self.shadow,
+                click_rings: self.click_rings,
+                landscape: self.style_all,
+            },
         }
     }
 }

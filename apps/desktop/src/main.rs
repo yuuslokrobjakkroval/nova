@@ -1,9 +1,10 @@
 //! Scaler desktop: drop OBS recordings, pick platforms, get sharp exports.
 //! A thin shell over scaler-core (the same engine as the CLI); the UI is plain
-//! HTML/JS in `ui/`, talking to the commands below.
+//! React app in `frontend/`, talking to the commands below and in `record.rs`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod record;
 mod watch;
 
 use std::path::PathBuf;
@@ -196,6 +197,7 @@ fn shutdown(handle: &AppHandle) {
         }
         *lock(&app.watcher) = None;
     }
+    record::shutdown(handle);
 }
 
 // ---- watch folder ------------------------------------------------------------
@@ -226,12 +228,39 @@ fn watch_status(app: State<'_, App>) -> WatchStatus {
     WatchStatus { folder: lock(&app.watcher).as_ref().map(|w| w.folder.clone()), error: None }
 }
 
+/// Debug builds: SCALER_DEVTOOLS_PORT opens Chrome DevTools remote debugging for UI tests.
+/// Every window must get the same browser arguments, or WebView2 refuses to create it.
+pub(crate) fn dev_args<'a, R: tauri::Runtime, M: Manager<R>>(w: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(all(debug_assertions, windows))]
+    if let Ok(port) = std::env::var("SCALER_DEVTOOLS_PORT") {
+        return w.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"));
+    }
+    w
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_shortcuts([record::HOTKEY])
+                .map(|b| {
+                    b.with_handler(|app, _shortcut, event| {
+                        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                            let _ = app.emit_to("main", "rec-hotkey", ());
+                        }
+                    })
+                    .build()
+                })
+                .unwrap_or_else(|e| {
+                    eprintln!("recording hotkey: {e}");
+                    tauri_plugin_global_shortcut::Builder::new().build()
+                }),
+        )
+        .manage(record::Rec::default())
         .setup(|a| {
             let handle = a.handle().clone();
             let queue = Queue::start(
@@ -251,19 +280,15 @@ fn main() {
                 .title("Scaler")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(960.0, 640.0);
-            // Debug builds: SCALER_DEVTOOLS_PORT=9333 opens Chrome DevTools remote debugging for UI tests.
             #[cfg(debug_assertions)]
             if std::env::var_os("SCALER_HIDDEN").is_some() {
                 window = window.visible(false); // automated UI tests
             }
-            #[cfg(all(debug_assertions, windows))]
-            if let Ok(port) = std::env::var("SCALER_DEVTOOLS_PORT") {
-                window = window.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"));
-            }
+            window = dev_args(window);
             window.build()?;
             Ok(())
         })
-        .on_window_event(|window, event| match event {
+        .on_window_event(|window, event| if window.label() == "main" { match event {
             WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
                 let _ = window.emit("drop-hover", true);
             }
@@ -283,7 +308,7 @@ fn main() {
             }
             WindowEvent::Destroyed => shutdown(window.app_handle()),
             _ => {}
-        })
+        }})
         .invoke_handler(tauri::generate_handler![
             doctor,
             data_dir,
@@ -305,6 +330,13 @@ fn main() {
             watch_set_spec,
             watch_status,
             quit,
+            record::rec_sources,
+            record::rec_windows,
+            record::rec_status,
+            record::rec_start,
+            record::rec_stop,
+            record::rec_pick_region,
+            record::rec_region_done,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Scaler app");

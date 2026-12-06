@@ -22,6 +22,8 @@ import { checkForUpdate, loadVersion } from "@/lib/updater";
 import { addFiles, connectEvents, loadJobs, uploadsBusy } from "@/lib/web";
 import { LoginPage } from "@/pages/login";
 import { QueuePage } from "@/pages/queue";
+import { RecordPage } from "@/pages/record";
+import { subscribeRecorder } from "@/lib/recorder";
 import { SystemPage } from "@/pages/system";
 import { TrackerPage } from "@/pages/tracker";
 import { WatchPage } from "@/pages/watch";
@@ -48,6 +50,7 @@ function useDesktop(onConfirmClose: () => void) {
         void addPaths(paths);
       }),
       on("confirm-close", onConfirmClose),
+      ...subscribeRecorder(),
     ];
 
     if (!booted) {
@@ -190,6 +193,7 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <MobileHeader />
         <main className="flex min-h-0 min-w-0 flex-1">
+          {page === "record" && isDesktop && <RecordPage />}
           {page === "queue" && <QueuePage />}
           {page === "tracker" && isDesktop && <TrackerPage />}
           {page === "watch" && isDesktop && <WatchPage />}

@@ -13,6 +13,7 @@ use crate::cuts::CutSettings;
 use crate::error::{Error, Result};
 use crate::pipeline::{self, Event, Options, Output, part_path};
 use crate::preset::{Platform, Reframe};
+use crate::style::Style;
 use crate::zoom::ZoomSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +62,9 @@ pub struct JobSpec {
     pub cpu: bool,
     /// Overwrite outputs that already exist.
     pub force: bool,
+    /// Backdrop, padding, corners, shadow, click rings; whether YouTube and Discord get them too.
+    #[serde(default)]
+    pub style: Style,
 }
 
 impl Default for JobSpec {
@@ -91,6 +95,7 @@ impl Default for JobSpec {
             discord_mb: 10.0,
             cpu: false,
             force: false,
+            style: Style::default(),
         }
     }
 }
@@ -141,6 +146,7 @@ impl JobSpec {
             part_max_s: self.part_max,
             chapters: self.chapters,
             chapter_min_s: self.chapter_min,
+            style: self.style.clone(),
         }
     }
 

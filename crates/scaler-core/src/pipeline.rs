@@ -12,7 +12,7 @@ use crate::audio::{self, AudioLevel};
 use crate::captions::{self, AssStyle, Grouping, Line};
 use crate::cursor::CursorLog;
 use crate::cuts::{self, Analysis, CutPlan, CutSettings, Span};
-use crate::encoder::{self, Encoder, RateControl};
+use crate::encoder::{self, Encoder};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, WorkDir};
 use crate::filters::{self, Look};
@@ -20,6 +20,7 @@ use crate::parts::{self, Chapter};
 use crate::preset::{self, Platform, Reframe};
 use crate::probe::{self, MediaInfo};
 use crate::render::{self, Layout, RenderJob};
+use crate::style::Style;
 use crate::zoom::{self, CameraRect, ZoomSettings};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ pub struct Options {
     pub reframe: Reframe,
     /// Used when `reframe` is `Auto`.
     pub zoom: ZoomSettings,
+    /// Backdrop, padding, corners, shadow, click rings (see style.rs).
+    #[serde(default)]
+    pub style: Style,
     /// Cursor log for `Auto`; default `<input stem>.cursor.json` next to the video.
     pub cursor_log: Option<PathBuf>,
     /// Unsharp strength after scaling (0 = off, 0.4 = subtle, 1.0 = strong).
@@ -60,6 +64,7 @@ impl Default for Options {
         Options {
             reframe: Reframe::default(),
             zoom: ZoomSettings::default(),
+            style: Style::default(),
             cursor_log: None,
             sharpen: 0.4,
             clean_audio: true,
@@ -82,6 +87,7 @@ impl Default for Options {
 impl Options {
     pub fn validate(&self) -> Result<()> {
         self.reframe.validate()?;
+        self.style.validate()?;
         let bad = |m: String| Err(Error::Invalid(m));
         if !(0.0..=1.5).contains(&self.sharpen) {
             return bad(format!("sharpen must be between 0 and 1.5, got {}", self.sharpen));
@@ -466,14 +472,7 @@ pub struct EncodePlan {
 /// `script` is where the graph will be saved; `subs` an optional subtitle filter.
 pub fn build_args(output: &Path, platform: Platform, opts: &Options, prep: &Prepared, script: &Path, subs: Option<&str>) -> Result<EncodePlan> {
     let info = &prep.info;
-    let discord_kbps = match platform {
-        // Each part must fit on its own, so size for the longest one.
-        Platform::Discord => {
-            let longest = if segmented(platform, opts, prep) { prep.parts().iter().map(Span::len).fold(0.0, f64::max) } else { prep.output_duration() };
-            Some(preset::size_target_kbps(longest, opts.discord_target_mb, platform.audio_kbps())?)
-        }
-        _ => None,
-    };
+    let discord_kbps = discord_kbps(platform, opts, prep)?;
 
     let mut graph = String::new();
     let vsrc = if prep.cuts.is_trivial() {
@@ -509,6 +508,15 @@ pub fn build_args(output: &Path, platform: Platform, opts: &Options, prep: &Prep
     let segments = if segmented(platform, opts, prep) { prep.split.as_slice() } else { &[] };
     a.extend(container_args(output, segments, chapters_input, prep.encoder)?);
     Ok(EncodePlan { graph, audio_graph, args: a, width: video.width, height: video.height })
+}
+
+/// Discord's video bitrate: each part must fit on its own, so size for the longest one.
+fn discord_kbps(platform: Platform, opts: &Options, prep: &Prepared) -> Result<Option<u32>> {
+    if platform != Platform::Discord {
+        return Ok(None);
+    }
+    let longest = if segmented(platform, opts, prep) { prep.parts().iter().map(Span::len).fold(0.0, f64::max) } else { prep.output_duration() };
+    Ok(Some(preset::size_target_kbps(longest, opts.discord_target_mb, platform.audio_kbps())?))
 }
 
 /// `graph-x.txt` -> `graph-x.audio.txt`.
@@ -566,10 +574,37 @@ fn container_args(output: &Path, segments: &[f64], chapters_input: Option<usize>
     Ok(a)
 }
 
-/// The decode -> composite -> encode job for auto-zoom (vertical only).
-fn auto_job<'a>(output: &Path, opts: &Options, prep: &'a Prepared, cams: &'a [CameraRect], subs: Option<&str>) -> Result<RenderJob<'a>> {
+/// The size, frame rate and bitrate of one platform's export, and where the recording sits in it.
+fn render_frame(platform: Platform, opts: &Options, prep: &Prepared) -> Result<(Layout, filters::VideoPlan)> {
     let info = &prep.info;
-    let fps = filters::out_fps(info);
+    let plan = filters::plan(info, platform, Look { reframe: opts.reframe, sharpen: opts.sharpen }, discord_kbps(platform, opts, prep)?, "[0:v]", None);
+    let aspect = if platform == Platform::TikTok {
+        match opts.reframe {
+            Reframe::Auto => opts.zoom.window_aspect,
+            Reframe::Fit { .. } => info.width as f64 / info.height as f64,
+            Reframe::Crop { .. } => 9.0 / 16.0,
+        }
+        .clamp(9.0 / 16.0, 16.0 / 9.0)
+    } else {
+        (info.width & !1) as f64 / (info.height & !1) as f64
+    };
+    Ok((Layout::new(plan.width, plan.height, aspect, opts.style.padding), plan))
+}
+
+/// The decode -> composite -> encode job for the Rust renderer.
+#[allow(clippy::too_many_arguments)]
+fn render_job<'a>(
+    output: &Path,
+    platform: Platform,
+    opts: &'a Options,
+    prep: &'a Prepared,
+    (layout, plan): (Layout, filters::VideoPlan),
+    cams: &'a [CameraRect],
+    rings: &'a [Vec<zoom::Ring>],
+    subs: Option<&str>,
+) -> Result<RenderJob<'a>> {
+    let info = &prep.info;
+    let fps = plan.fps;
     let (sw, sh) = (info.width & !1, info.height & !1);
     let even_crop = if (sw, sh) != (info.width, info.height) { format!("crop={sw}:{sh}:0:0,") } else { String::new() };
     // Converting colours costs more than decoding; skip it when the source is already BT.709 limited.
@@ -582,7 +617,9 @@ fn auto_job<'a>(output: &Path, opts: &Options, prep: &'a Prepared, cams: &'a [Ca
     };
 
     let mut post: Vec<String> = Vec::new();
-    if opts.sharpen > 0.0 {
+    // Nothing was resampled (same size, no zoom): nothing to sharpen.
+    let resampled = opts.reframe == Reframe::Auto || (layout.fg_w, layout.fg_h) != (sw, sh) || platform == Platform::TikTok;
+    if opts.sharpen > 0.0 && resampled {
         post.push(format!("unsharp=5:5:{:.2}:5:5:0", opts.sharpen));
     }
     if let Some(s) = subs {
@@ -593,14 +630,15 @@ fn auto_job<'a>(output: &Path, opts: &Options, prep: &'a Prepared, cams: &'a [Ca
     let encode_audio_graph = info.has_audio().then(|| audio_graph(opts, prep, 1));
 
     let mut tail: Vec<String> = vec!["-map".into(), "[v]".into()];
-    tail.extend(encoder::video_args(prep.encoder, RateControl::Quality { cq: 20, max_kbps: 20_000 }, fps));
+    tail.extend(encoder::video_args(prep.encoder, plan.rate, fps));
     // Frames were converted to BT.709 limited range in the decoder; say so in the file.
     for (k, v) in [("-colorspace", "bt709"), ("-color_primaries", "bt709"), ("-color_trc", "bt709"), ("-color_range", "tv")] {
         tail.extend([k.to_owned(), v.to_owned()]);
     }
-    tail.extend(audio_args(Platform::TikTok, info));
-    let segments = if segmented(Platform::TikTok, opts, prep) { prep.split.as_slice() } else { &[] };
-    tail.extend(container_args(output, segments, None, prep.encoder)?);
+    tail.extend(audio_args(platform, info));
+    let segments = if segmented(platform, opts, prep) { prep.split.as_slice() } else { &[] };
+    let chapters = embeds_chapters(platform, prep).then(|| chapters_meta_path(prep));
+    tail.extend(container_args(output, segments, chapters.as_ref().map(|_| 2), prep.encoder)?);
 
     Ok(RenderJob {
         input: &prep.input,
@@ -612,25 +650,19 @@ fn auto_job<'a>(output: &Path, opts: &Options, prep: &'a Prepared, cams: &'a [Ca
         encode_graph,
         encode_audio_graph,
         encode_tail: tail,
-        layout: vertical_layout(opts, info),
+        layout,
+        style: &opts.style,
         cams,
+        rings,
+        chapters,
     })
 }
 
-/// Every vertical export goes through the Rust compositor: fit and crop are just a
-/// fixed camera. It is several times faster than the equivalent ffmpeg filter graph
-/// (whose scaler runs single-threaded) and gives one consistent look.
-fn uses_render(platform: Platform) -> bool {
-    platform == Platform::TikTok
-}
-
-fn vertical_layout(opts: &Options, info: &MediaInfo) -> Layout {
-    let aspect = match opts.reframe {
-        Reframe::Auto => opts.zoom.window_aspect,
-        Reframe::Fit { .. } => info.width as f64 / info.height as f64,
-        Reframe::Crop { .. } => 9.0 / 16.0,
-    };
-    Layout::vertical(aspect.clamp(9.0 / 16.0, 16.0 / 9.0))
+/// Vertical exports always go through the Rust compositor (fit and crop are just a fixed
+/// camera): several times faster than the equivalent ffmpeg graph, whose scaler runs
+/// single-threaded. YouTube and Discord do when the look applies to them too.
+fn uses_render(platform: Platform, opts: &Options) -> bool {
+    platform == Platform::TikTok || opts.style.landscape
 }
 
 /// A fixed camera for fit and crop.
@@ -669,7 +701,7 @@ fn subtitle_filter(platform: Platform, opts: &Options, prep: &Prepared, w: u32, 
         return Ok(None);
     }
     let fg_h = if h > w {
-        Some(if uses_render(platform) { vertical_layout(opts, &prep.info).fg_h } else { filters::vertical_fg_height(&prep.info, opts.reframe) })
+        Some(if uses_render(platform, opts) { render_frame(platform, opts, prep)?.0.fg_h } else { filters::vertical_fg_height(&prep.info, opts.reframe) })
     } else {
         None
     };
@@ -679,26 +711,39 @@ fn subtitle_filter(platform: Platform, opts: &Options, prep: &Prepared, w: u32, 
     Ok(Some(format!("subtitles=f={name}")))
 }
 
-fn camera_path(opts: &Options, prep: &Prepared) -> Vec<CameraRect> {
+/// The camera for every output frame (one rect when it never moves), and the click rings.
+fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Layout) -> (Vec<CameraRect>, Vec<Vec<zoom::Ring>>) {
     let info = &prep.info;
     let (sw, sh) = ((info.width & !1) as f64, (info.height & !1) as f64);
     if opts.reframe != Reframe::Auto {
-        return vec![fixed_camera(opts.reframe, sw, sh)]; // the renderer reuses the last rect
+        // The renderer reuses the last rect. YouTube and Discord show the whole recording.
+        let cam = if platform == Platform::TikTok { fixed_camera(opts.reframe, sw, sh) } else { CameraRect { x: 0.0, y: 0.0, w: sw, h: sh } };
+        return (vec![cam], Vec::new());
     }
     let fps = filters::out_fps(info);
     let frames = (prep.output_duration() * fps).ceil() as usize + 2;
     let log = prep.cursor.as_ref().expect("auto reframe always loads a cursor log");
-    zoom::camera_path(log, sw, sh, fps, frames, &|t| prep.cuts.to_source(t), &opts.zoom)
+    let to_source = |t: f64| prep.cuts.to_source(t);
+    let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &opts.zoom);
+    let rings = if opts.style.click_rings {
+        let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);
+        zoom::click_rings(log, &cams, sw, sh, fg, fps, &to_source, opts.zoom.offset_s)
+    } else {
+        Vec::new()
+    };
+    (cams, rings)
 }
 
 /// What `encode` would run, for `--dry-run`.
 pub fn describe(output: &Path, platform: Platform, opts: &Options, prep: &Prepared) -> Result<String> {
-    if uses_render(platform) {
-        let cams = camera_path(opts, prep);
-        let job = auto_job(output, opts, prep, &cams, None)?;
+    if uses_render(platform, opts) {
+        let frame = render_frame(platform, opts, prep)?;
+        let (cams, rings) = camera_path(platform, opts, prep, &frame.0);
+        let job = render_job(output, platform, opts, prep, frame, &cams, &rings, None)?;
         Ok(format!(
-            "Rust compositor render ({:?}, first camera {:?})\ndecode graph: {}\nencode graph: {}\naudio graph: {}\nencoder: ffmpeg {}",
+            "Rust compositor render ({:?}, {:?}, first camera {:?})\ndecode graph: {}\nencode graph: {}\naudio graph: {}\nencoder: ffmpeg {}",
             opts.reframe,
+            job.layout,
             cams[0],
             job.decode_graph,
             job.encode_graph,
@@ -724,10 +769,11 @@ pub fn encode(output: &Path, platform: Platform, opts: &Options, prep: &Prepared
     }
 
     on_event(Event::StageStarted(stage));
-    if uses_render(platform) {
-        let subs = subtitle_filter(platform, opts, prep, render::OUT_W, render::OUT_H)?;
-        let cams = camera_path(opts, prep);
-        let job = auto_job(&output, opts, prep, &cams, subs.as_deref())?;
+    if uses_render(platform, opts) {
+        let frame = render_frame(platform, opts, prep)?;
+        let subs = subtitle_filter(platform, opts, prep, frame.0.out_w, frame.0.out_h)?;
+        let (cams, rings) = camera_path(platform, opts, prep, &frame.0);
+        let job = render_job(&output, platform, opts, prep, frame, &cams, &rings, subs.as_deref())?;
         render::render(&job, &mut |f| on_event(Event::Progress(f)))?;
     } else {
         // Size first (no subtitles), so the captions can be laid out for it.

@@ -111,13 +111,17 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 
 | Option | What it does |
 |---|---|
-| `--reframe auto` | Zooms in while you click or type, follows the cursor, eases every move. `--zoom 1.8` (how far), `--window 1:1\|4:3\|16:9\|9:16` (shape of the screen window), `--cursor-offset 0.2` (fix sync) |
+| `--reframe auto` | Zooms in on clicks (clicks under 3 s apart are one zoom; typing keeps it), holds on close clicks or follows the cursor across spread-out ones, eases in and out. `--zoom 1.8` (how far), `--window 1:1\|4:3\|16:9\|9:16` (shape of the screen window), `--cursor-offset 0.2` (fix sync) |
 | `--reframe fit` | Whole screen (or a fixed `--zoom` region at `--focus-x/--focus-y`) over a blurred background |
 | `--reframe crop` | Full-height slice of the screen at `--focus-x` |
 | `--cut-silence` | Shortens pauses only where you are silent **and** the screen is frozen (`--min-pause 1.2`, `--silence-db -38`). Silent typing or installs are kept. |
 | `--captions` | English captions via whisper.cpp: burned into TikTok/Discord (current word highlighted), `<name>.srt` written for YouTube |
 | `--split` | Splits TikTok/Discord exports into parts of at most `--part-max 180` s, cut at the cleanest nearby sentence end / pause / screen change. Each part is labelled "Part k/N". YouTube stays whole. |
 | `--chapters` | Drafts YouTube chapters (at least `--chapter-min 60` s apart) at the strongest breaks, titled from the first words spoken. Embedded in the YouTube file and written to `<name>.chapters.txt` to paste into the description. Best with `--captions`. |
+| `--background harbor` | What is behind the recording: `blur` (default, the screen blurred), a gradient (`harbor ember slate moss rose sand`) or `#RRGGBB` |
+| `--padding 0.05 --corners 0.025 --shadow 0.6` | Space around the recording (fraction of the short side), rounded corners, soft drop shadow |
+| `--click-rings` | A ring grows where each click happened (auto-zoom) |
+| `--style-all` | Give YouTube and Discord the same look and auto-zoom; otherwise they are the plain recording, scaled |
 | `--force` | Overwrite existing outputs (`run` refuses, `batch` skips recordings that are already done) |
 | `--dry-run` | Print the ffmpeg graphs and commands |
 
@@ -140,8 +144,10 @@ Disable the cleanup with `--no-audio-clean`; choose an OBS track with `--audio-t
 
 ## How auto-zoom renders
 
-FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) over a blurred background → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
-Every TikTok export goes through this compositor (also `fit` and `crop`), which is ~3× faster than the equivalent FFmpeg filter graph.
+FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click rings → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
+Every TikTok export goes through this compositor (also `fit` and `crop`), which is ~3× faster than the equivalent FFmpeg filter graph; YouTube and Discord do with `--style-all`.
+
+The zoom rules, easing (cubic-bezier 0.45, 0, 0.25, 1) and gradients come from Iitz (MIT, same author).
 
 ## How parts and chapters are chosen
 
@@ -176,7 +182,8 @@ crates/
     cuts.rs        silence ∩ freeze detection, cut plan, time mapping
     captions.rs    whisper-cli, word grouping, SRT / styled ASS
     cursor.rs      cursor log format (shared with the tracker)
-    zoom.rs        focus intervals + spring-smoothed camera path
+    zoom.rs        clicks -> zoom segments, eased camera path, click rings
+    style.rs       backgrounds, padding, corners, shadow, layout
     render.rs      decode -> composite -> encode frame pipeline
     filters.rs     per-platform video filter graphs
     encoder.rs     NVENC detection, rate control args
@@ -187,10 +194,10 @@ crates/
     queue.rs       the job queue (desktop app and web server)
     doctor.rs      machine checks, recording tips
     cancel.rs      stop the running job from another thread
-  scaler-capture/  Windows input polling, obs-websocket client, cursor tracker service
+  scaler-capture/  Windows input polling, obs-websocket client, cursor tracker, built-in screen recorder
   scaler-cli/      `scaler` command: probe, run, batch, track, doctor
 apps/
-  desktop/         Tauri 2 app: src/ (commands, watch folder), frontend/ (React + shadcn/ui, also the web UI)
+  desktop/         Tauri 2 app: src/ (commands, recorder, watch folder), frontend/ (React + shadcn/ui, also the web UI)
   server/          Axum web server: src/ (auth, uploads, jobs, web = embedded frontend/dist)
 scripts/
   release.ps1      signed desktop release + latest.json for the in-app updater

@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+import type { Area, RecEvent } from "./recorder";
 import type { Check, JobSpec, JobView, Monitor, TrackerEvent, WatchStatus } from "./types";
 
 export const backend = {
@@ -41,6 +42,9 @@ export interface Events {
   "drop-hover": boolean;
   "files-dropped": string[];
   "confirm-close": null;
+  rec: RecEvent;
+  "rec-hotkey": null;
+  "region-picked": Area | null;
 }
 
 export function on<K extends keyof Events>(name: K, handler: (payload: Events[K]) => void): Promise<UnlistenFn> {
