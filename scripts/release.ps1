@@ -54,7 +54,7 @@ function Invoke-Native([scriptblock]$cmd) {
 }
 function Git {
   $ErrorActionPreference = "Continue"   # git prints warnings (e.g. line endings) on stderr
-  $out = & git -C $root @args 2>&1
+  $out = & git.exe -C $root @args 2>&1
   if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' '): $out" }
   $out | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '^warning: ' }
 }
@@ -87,7 +87,7 @@ if (-not $BuildOnly) {
   if ($branch -ne "main") { Fail "you are on branch '$branch'; releases are made from main" }
   $dirty = Git status --porcelain
   if ($dirty) { Fail "there are uncommitted changes. Commit or stash them first:`n$($dirty -join "`n")" }
-  if ((Invoke-Native { git -C $root fetch -q origin main 2>&1 | Out-Null }) -ne 0) { Fail "could not reach GitHub (git fetch failed)" }
+  if ((Invoke-Native { git.exe -C $root fetch -q origin main 2>&1 | Out-Null }) -ne 0) { Fail "could not reach GitHub (git fetch failed)" }
   $behind = (Git rev-list --count "HEAD..origin/main") | Select-Object -First 1
   if ([int]$behind -gt 0) { Fail "GitHub has $behind commit(s) you don't have. Run  git pull  first." }
   if (Git tag --list "v$Version") { Fail "tag v$Version already exists locally" }
@@ -105,7 +105,7 @@ $versionFiles = @("Cargo.toml", "Cargo.lock", "apps/desktop/tauri.conf.json", "a
 function Undo-Version {
   if (-not $BuildOnly -and $Version -ne $current) {
     Write-Host "Undoing the version change..." -ForegroundColor Yellow
-    & git -C $root checkout -- @versionFiles 2>&1 | Out-Null
+    & git.exe -C $root checkout -- @versionFiles 2>&1 | Out-Null
   }
 }
 
@@ -169,7 +169,7 @@ Step "Committing and tagging v$Version"
 Git add -- @versionFiles | Out-Null
 Git commit -q -m "Release v$Version" -m $Notes | Out-Null
 Git tag -a "v$Version" -m "Scaler $Version" -m $Notes | Out-Null
-if ((Invoke-Native { git -C $root push -q origin main "refs/tags/v$Version" 2>&1 | Out-Null }) -ne 0) {
+if ((Invoke-Native { git.exe -C $root push -q origin main "refs/tags/v$Version" 2>&1 | Out-Null }) -ne 0) {
   Fail "git push failed. The release commit and tag exist locally; fix the problem, then run:`n  git push origin main v$Version`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --title `"Scaler $Version`" --notes `"$Notes`""
 }
 
