@@ -95,6 +95,7 @@ export interface JobSpec {
   sharpen: number;
   clean_audio: boolean;
   audio_track: number;
+  system_volume: number;
   discord_mb: number;
   cpu: boolean;
   force: boolean;

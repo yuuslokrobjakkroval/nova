@@ -43,6 +43,10 @@ pub struct Options {
     pub clean_audio: bool,
     /// Which audio track to use (OBS can put the mic on its own track).
     pub audio_track: usize,
+    /// Scaler recordings with the microphone and system sound on tracks of their own: how
+    /// loud the system sound (app sounds, music, videos) is under the voice, 0 to 1.
+    #[serde(default = "default_system_volume")]
+    pub system_volume: f64,
     /// Discord upload limit in MiB (10 free, 50 / 500 with Nitro tiers).
     pub discord_target_mb: f64,
     pub force_cpu: bool,
@@ -74,6 +78,7 @@ impl Default for Options {
             sharpen: 0.4,
             clean_audio: true,
             audio_track: 0,
+            system_volume: default_system_volume(),
             discord_target_mb: 10.0,
             force_cpu: false,
             cut_silence: false,
@@ -178,6 +183,8 @@ pub struct Prepared {
     pub input: PathBuf,
     pub info: MediaInfo,
     pub encoder: Encoder,
+    pub voice: audio::Voice,
+    pub cleanup: audio::Cleanup,
     pub audio: AudioLevel,
     pub cuts: CutPlan,
     pub cursor: Option<CursorLog>,
@@ -283,6 +290,11 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         )));
     }
 
+    let voice = audio::Voice::detect(&info, opts.audio_track);
+    if let audio::Voice::Split { .. } = voice {
+        on_event(Event::Info("microphone and system sound are on tracks of their own: cleaning only the microphone".into()));
+    }
+
     let cursor = if opts.reframe == Reframe::Auto { Some(load_cursor(&input, opts, &info, on_event)?) } else { None };
 
     let encoder = if opts.force_cpu {
@@ -302,7 +314,7 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
     // One decoding pass serves dead-air cuts, split points and chapters.
     let analysis = if (opts.cut_silence || opts.split || opts.chapters) && !dry_run {
         on_event(Event::StageStarted(Stage::FindCuts));
-        let track = info.has_audio().then_some(opts.audio_track);
+        let track = info.has_audio().then_some(voice.speech_track());
         let a = cuts::analyze(&input, track, info.duration_s, &opts.cut, &mut |f| on_event(Event::Progress(f)))?;
         on_event(Event::StageFinished(Stage::FindCuts));
         Some(a)
@@ -331,11 +343,23 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         plan
     };
 
+    let mut cleanup = audio::Cleanup::default();
     let audio = if !info.has_audio() || dry_run {
         AudioLevel::Unknown
     } else {
         on_event(Event::StageStarted(Stage::MeasureAudio));
-        let level = audio::measure(&input, opts.audio_track, opts.clean_audio, info.duration_s, &mut |f| on_event(Event::Progress(f)))?;
+        if opts.clean_audio {
+            match audio::detect_hum(&input, voice.speech_track()) {
+                Ok(Some(hz)) => {
+                    on_event(Event::Info(format!("mains hum at {hz:.0} Hz: filtering it out")));
+                    cleanup.hum_hz = Some(hz);
+                }
+                Ok(None) => {}
+                Err(e) => on_event(Event::Warning(format!("could not check for hum: {e}"))),
+            }
+        }
+        let source = audio::source_graph(0, voice, opts.clean_audio, &cleanup, opts.system_volume, "[src]");
+        let level = audio::measure(&input, &source, info.duration_s, &mut |f| on_event(Event::Progress(f)))?;
         if level == AudioLevel::Silent {
             on_event(Event::Warning(format!("audio track {} is silent; skipping loudness normalisation", opts.audio_track)));
         }
@@ -345,7 +369,7 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
 
     let captions = if opts.captions && !dry_run {
         if info.has_audio() {
-            Some(transcribe(&input, opts, &cuts, &workdir, on_event)?)
+            Some(transcribe(&input, opts, &cuts, voice, &cleanup, &workdir, on_event)?)
         } else {
             on_event(Event::Warning("no audio track, so no captions".into()));
             None
@@ -386,7 +410,7 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         Vec::new()
     };
 
-    Ok(Prepared { input, info, encoder, audio, cuts, cursor, captions, analysis, split, chapters, workdir })
+    Ok(Prepared { input, info, encoder, voice, cleanup, audio, cuts, cursor, captions, analysis, split, chapters, workdir })
 }
 
 fn load_cursor(input: &Path, opts: &Options, info: &MediaInfo, on_event: &mut dyn FnMut(Event)) -> Result<CursorLog> {
@@ -419,14 +443,25 @@ fn load_cursor(input: &Path, opts: &Options, info: &MediaInfo, on_event: &mut dy
     Ok(log)
 }
 
-fn transcribe(input: &Path, opts: &Options, cuts: &CutPlan, workdir: &WorkDir, on_event: &mut dyn FnMut(Event)) -> Result<Vec<Line>> {
+#[allow(clippy::too_many_arguments)]
+fn transcribe(
+    input: &Path,
+    opts: &Options,
+    cuts: &CutPlan,
+    voice: audio::Voice,
+    cleanup: &audio::Cleanup,
+    workdir: &WorkDir,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<Vec<Line>> {
     let whisper = captions::locate(opts.whisper_model.as_deref())?;
 
     on_event(Event::StageStarted(Stage::PrepareSpeech));
+    // Only the voice: music and app sounds confuse speech recognition.
+    let speech = audio::Voice::Track { track: voice.speech_track() };
     let graph = format!(
-        "{};[asrc]{},aresample=16000[a]",
-        cuts.audio_graph(&format!("[0:a:{}]", opts.audio_track), "[asrc]"),
-        audio::CLEANUP
+        "{};{};[asrc]aresample=16000[a]",
+        audio::source_graph(0, speech, true, cleanup, 0.0, "[sp]"),
+        cuts.audio_graph("[sp]", "[asrc]"),
     );
     let script = workdir.script("speech.txt", &graph)?;
     let wav = workdir.path().join("speech.wav");
@@ -545,13 +580,17 @@ pub(crate) fn audio_script(video_script: &Path) -> PathBuf {
 
 /// `[<input>:a:N]` -> cuts -> cleanup + loudness -> `[a]`.
 fn audio_graph(opts: &Options, prep: &Prepared, input: usize) -> String {
-    let ain = format!("[{input}:a:{}]", opts.audio_track);
-    let chain = audio::filter_chain(opts.clean_audio, &prep.audio);
+    let source = audio::source_graph(input, prep.voice, opts.clean_audio, &prep.cleanup, opts.system_volume, "[asrc0]");
+    let chain = audio::filter_chain(&prep.audio);
     if prep.cuts.is_trivial() {
-        format!("{ain}{chain}[a]")
+        format!("{source};[asrc0]{chain}[a]")
     } else {
-        format!("{};[asrc]{chain}[a]", prep.cuts.audio_graph(&ain, "[asrc]"))
+        format!("{source};{};[asrc]{chain}[a]", prep.cuts.audio_graph("[asrc0]", "[asrc]"))
     }
+}
+
+fn default_system_volume() -> f64 {
+    0.5
 }
 
 fn audio_args(platform: Platform, info: &MediaInfo) -> Vec<String> {
@@ -851,10 +890,12 @@ mod tests {
             input: PathBuf::from("in.mkv"),
             info: MediaInfo {
                 width: 2560, height: 1440, fps: 60.0, duration_s,
-                video_codec: "hevc".into(), bitrate_kbps: None, audio_tracks, audio_codec: None,
+                video_codec: "hevc".into(), bitrate_kbps: None, audio_tracks, audio_codec: None, audio_titles: Vec::new(),
                 color_space: None, color_range: None,
             },
             encoder: Encoder::Nvenc,
+            voice: audio::Voice::Track { track: 0 },
+            cleanup: audio::Cleanup::default(),
             audio: AudioLevel::Unknown,
             cuts: CutPlan::none(duration_s),
             cursor: None,
@@ -876,6 +917,7 @@ mod tests {
         let s = plan.args.join(" ");
         assert!(s.contains("-map [a]"));
         assert!(plan.audio_graph.as_deref().unwrap().starts_with("[0:a:0]highpass"));
+        assert!(plan.audio_graph.as_deref().unwrap().contains("[asrc0];[asrc0]loudnorm"));
         assert!(s.contains("-/filter_complex g.txt -/filter_complex g.audio.txt -map [v]"), "{s}");
         assert!(s.contains("-b:a 320k"));
         assert_eq!(plan.args.last().unwrap(), "out.mp4");
@@ -902,8 +944,8 @@ mod tests {
         assert!(plan.graph.contains("[vsrc]scale="));
         assert!(plan.graph.contains("subtitles=f=c.ass,format=yuv420p[v]"));
         let ag = plan.audio_graph.unwrap();
-        assert!(ag.starts_with("[0:a:0]asplit=2"));
-        assert!(ag.ends_with("[asrc]highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"));
+        assert!(ag.starts_with("[0:a:0]highpass=f=80,afftdn=nr=18:nf=-40:tn=1[asrc0];[asrc0]asplit=2"), "{ag}");
+        assert!(ag.ends_with("[asrc]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"));
     }
 
     #[test]

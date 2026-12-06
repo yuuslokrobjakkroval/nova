@@ -151,6 +151,10 @@ pub struct JobArgs {
     #[arg(long, default_value_t = 0)]
     pub audio_track: usize,
 
+    /// Scaler recordings: system sound volume under the voice, 0 to 1.
+    #[arg(long, default_value_t = 0.5)]
+    pub system_volume: f64,
+
     /// Discord upload limit in MB (10 free; 50 or 500 with Nitro).
     #[arg(long, default_value_t = 10.0)]
     pub discord_mb: f64,
@@ -230,6 +234,7 @@ impl JobArgs {
             sharpen: self.sharpen,
             clean_audio: !self.no_audio_clean,
             audio_track: self.audio_track,
+            system_volume: self.system_volume,
             discord_mb: self.discord_mb,
             cpu: self.cpu,
             force: self.force,

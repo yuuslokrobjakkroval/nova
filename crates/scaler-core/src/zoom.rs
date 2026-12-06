@@ -37,9 +37,20 @@ pub struct ZoomSettings {
     pub deadzone: f64,
     /// Following: how quickly the camera catches up (seconds).
     pub pan_response_s: f64,
+    /// Where the camera heads glides there over about this long, so a twitch of the mouse
+    /// or a jump to the next zoom never jerks the view (seconds).
+    pub pan_smooth_s: f64,
     /// Shift the cursor log by this many seconds if it is out of sync with the video.
     pub offset_s: f64,
 }
+
+// Tuned on real cursor logs with the `camera_smoothness` test: against the old stiff spring
+// (0.4 s, no glide) the view's acceleration changes direction a third as often and peaks
+// about four times lower, and the cursor stays in view.
+const PAN_RESPONSE_S: f64 = 0.7;
+const PAN_SMOOTH_S: f64 = 0.2;
+/// How much faster the camera moves per view-width it is behind.
+const CATCH_UP: f64 = 1.5;
 
 impl Default for ZoomSettings {
     fn default() -> Self {
@@ -52,7 +63,8 @@ impl Default for ZoomSettings {
             ease_out_s: 0.5,
             merge_gap_s: 1.0,
             deadzone: 0.6,
-            pan_response_s: 0.4,
+            pan_response_s: PAN_RESPONSE_S,
+            pan_smooth_s: PAN_SMOOTH_S,
             offset_s: 0.0,
         }
     }
@@ -215,6 +227,10 @@ pub fn camera_path(
     let mut out = Vec::with_capacity(frames);
     let (mut cx, mut cy) = (Spring { x: src_w / 2.0, v: 0.0 }, Spring { x: src_h / 2.0, v: 0.0 });
     let (mut tx, mut ty) = (src_w / 2.0, src_h / 2.0);
+    // The target, glided (a one-pole low-pass ahead of the spring: together they start and
+    // stop the camera gently instead of with a kick).
+    let (mut gx, mut gy) = (tx, ty);
+    let mut view_w = ow;
     let mut current: Option<usize> = None;
 
     for i in 0..frames {
@@ -223,6 +239,7 @@ pub fn camera_path(
         if let Some(k) = seg {
             let g = &segs[k];
             let (vw, vh) = (ow / g.depth, oh / g.depth);
+            view_w = vw;
             if current != Some(k) {
                 // A new zoom: aim at its first click.
                 (tx, ty) = (g.aim.0 * src_w, g.aim.1 * src_h);
@@ -238,10 +255,18 @@ pub fn camera_path(
         current = seg;
 
         if i == 0 {
+            (gx, gy) = (tx, ty);
             (cx.x, cy.x) = (tx, ty);
         } else {
-            cx.step(tx, omega, dt);
-            cy.step(ty, omega, dt);
+            // Small moves glide slowly; when the camera falls far behind (a quick move across
+            // the screen) it catches up faster, so the cursor does not leave the view for long.
+            let behind = (tx - cx.x).hypot(ty - cy.x) / view_w.max(1.0);
+            let urgency = 1.0 + CATCH_UP * behind;
+            let glide = if s.pan_smooth_s > 0.0 { 1.0 - (-dt * urgency / s.pan_smooth_s).exp() } else { 1.0 };
+            gx += (tx - gx) * glide;
+            gy += (ty - gy) * glide;
+            cx.step(gx, omega * urgency.sqrt(), dt);
+            cy.step(gy, omega * urgency.sqrt(), dt);
         }
         let (w, h) = (ow / z, oh / z);
         let (x, y) = (clamp_centre(cx.x, w, src_w) - w / 2.0, clamp_centre(cy.x, h, src_h) - h / 2.0);
@@ -378,6 +403,75 @@ mod tests {
         let path = camera_path(&log, 2560.0, 1440.0, 16.0 / 9.0, 30.0, 90, &|t| t, &plan(&log, &s), &s);
         assert!((path[0].w - 2560.0).abs() < 1e-6 && (path[0].h - 1440.0).abs() < 1e-6);
         assert!((path[30].w / path[30].h - 16.0 / 9.0).abs() < 1e-6);
+    }
+
+    /// Smoothness on a real cursor log:
+    /// `SCALER_LOG=<x.cursor.json> cargo test -p scaler-core camera_smoothness -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn camera_smoothness() {
+        let log = CursorLog::load(std::path::Path::new(&std::env::var("SCALER_LOG").expect("SCALER_LOG"))).unwrap();
+        let (w, h) = (log.monitor.width as f64, log.monitor.height as f64);
+        let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let s = ZoomSettings { pan_response_s: env("PAN", PAN_RESPONSE_S), pan_smooth_s: env("SMOOTH", PAN_SMOOTH_S), ..ZoomSettings::default() };
+        let segs = plan(&log, &s);
+        let fps = 60.0;
+        let frames = (log.duration_s() * fps) as usize;
+        let cams = camera_path(&log, w, h, 1.0, fps, frames, &|t| t, &segs, &s);
+        // Centre of the view per frame; speed and acceleration in view-widths per second.
+        let c: Vec<(f64, f64, f64)> = cams.iter().map(|r| (r.x + r.w / 2.0, r.y + r.h / 2.0, r.w)).collect();
+        let (mut acc, mut flips, mut moving, mut max_acc) = (Vec::new(), 0, 0, 0.0f64);
+        let mut last_sign = 0.0;
+        for i in 2..c.len() {
+            let v1 = ((c[i - 1].0 - c[i - 2].0).hypot(c[i - 1].1 - c[i - 2].1)) / c[i].2 * fps;
+            let v2 = ((c[i].0 - c[i - 1].0).hypot(c[i].1 - c[i - 1].1)) / c[i].2 * fps;
+            let a = (v2 - v1) * fps;
+            if v2 > 0.02 {
+                moving += 1;
+                acc.push(a.abs());
+                max_acc = max_acc.max(a.abs());
+                if a.abs() > 0.5 && a.signum() != last_sign {
+                    flips += 1;
+                    last_sign = a.signum();
+                }
+            }
+        }
+        // While following: how often the cursor is outside the view.
+        let (mut follow_frames, mut lost, mut far) = (0, 0, 0);
+        for (i, r) in cams.iter().enumerate() {
+            let t = i as f64 / fps;
+            if segs.iter().any(|g| g.follow && t >= g.start + s.ease_in_s && t <= g.end)
+                && let Some((x, y)) = log.position(t)
+            {
+                follow_frames += 1;
+                let (px, py) = (x * w, y * h);
+                if px < r.x || px > r.x + r.w || py < r.y || py > r.y + r.h {
+                    lost += 1;
+                }
+                let m = r.w * 0.15;
+                if px < r.x - m || px > r.x + r.w + m || py < r.y - m || py > r.y + r.h + m {
+                    far += 1;
+                }
+            }
+        }
+        println!(
+            "cursor out of view while following: {:.1}% (far out {:.1}%) of {:.1} s",
+            100.0 * lost as f64 / follow_frames.max(1) as f64,
+            100.0 * far as f64 / follow_frames.max(1) as f64,
+            follow_frames as f64 / fps
+        );
+        acc.sort_by(f64::total_cmp);
+        let p = |q: f64| acc.get(((acc.len() as f64 * q) as usize).min(acc.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        println!(
+            "segments {} (follow {}), moving {:.1} s, accel flips/s {:.2}, accel p50 {:.2} p95 {:.2} max {:.2} (view widths/s^2)",
+            segs.len(),
+            segs.iter().filter(|g| g.follow).count(),
+            moving as f64 / fps,
+            flips as f64 / (moving as f64 / fps).max(0.1),
+            p(0.5),
+            p(0.95),
+            max_acc
+        );
     }
 
     #[test]

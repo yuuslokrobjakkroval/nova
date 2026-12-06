@@ -153,6 +153,7 @@ mod tests {
             bitrate_kbps: None,
             audio_tracks: 1,
             audio_codec: None,
+            audio_titles: Vec::new(),
             color_space: None,
             color_range: None,
         }

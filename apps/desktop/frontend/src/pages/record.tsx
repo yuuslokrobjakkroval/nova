@@ -586,7 +586,7 @@ function WindowPicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="min-w-0 sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Choose a window</DialogTitle>
           <DialogDescription>Only this window is recorded, even when others cover it.</DialogDescription>
@@ -600,7 +600,8 @@ function WindowPicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
             <RefreshCw />
           </Button>
         </div>
-        <ScrollArea className="h-80 rounded-lg border">
+        {/* A plain scroller: the scroll-area component's inner table lets long titles push the dialog wider. */}
+        <div className="h-80 min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border [scrollbar-width:thin]">
           <div className="p-1">
             {shown.map((w) => (
               <button
@@ -621,7 +622,7 @@ function WindowPicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
             ))}
             {!shown.length && <p className="p-6 text-center text-sm text-muted-foreground">No windows found.</p>}
           </div>
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );

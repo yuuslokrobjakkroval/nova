@@ -30,6 +30,7 @@ export interface Settings {
   sharpen: number;
   clean_audio: boolean;
   audio_track: number;
+  system_volume: number;
   discord_mb: number;
   cursor_offset: number;
   cpu: boolean;
@@ -61,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sharpen: 0.4,
   clean_audio: true,
   audio_track: 0,
+  system_volume: 0.5,
   discord_mb: 10,
   cursor_offset: 0,
   cpu: false,
@@ -217,6 +219,7 @@ export const useStore = create<Store>((set, get) => ({
       sharpen: Number(s.sharpen),
       clean_audio: s.clean_audio,
       audio_track: Number(s.audio_track) || 0,
+      system_volume: Number(s.system_volume),
       discord_mb: Number(s.discord_mb),
       cpu: isDesktop && s.cpu,
       force: isDesktop && s.force,

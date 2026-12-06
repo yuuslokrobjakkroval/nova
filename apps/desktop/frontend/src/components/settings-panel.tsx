@@ -375,9 +375,21 @@ export function SettingsBody() {
                 step={0.1}
                 onChange={(v) => set({ sharpen: v })}
               />
-              <SettingRow htmlFor="opt-clean" title="Voice cleanup" hint="Removes rumble and steady background noise.">
+              <SettingRow htmlFor="opt-clean" title="Voice cleanup" hint="Removes rumble, electrical hum and steady background noise from your voice.">
                 <Switch id="opt-clean" checked={s.clean_audio} onCheckedChange={(v) => set({ clean_audio: v })} />
               </SettingRow>
+              <div className="space-y-1.5">
+                <SliderField
+                  label="System sound under your voice"
+                  value={s.system_volume}
+                  display={s.system_volume === 0 ? "off" : `${Math.round(s.system_volume * 100)}%`}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  onChange={(v) => set({ system_volume: v })}
+                />
+                <p className="text-xs text-muted-foreground">App sounds, music and videos playing while you record with Scaler. Older recordings and OBS files have them mixed in, so this does not apply there.</p>
+              </div>
 
               <div className="flex items-center justify-between gap-3">
                 <Label className="text-sm">Discord limit</Label>

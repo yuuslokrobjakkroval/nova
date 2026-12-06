@@ -247,23 +247,23 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_shortcuts([record::HOTKEY])
-                .map(|b| {
-                    b.with_handler(|app, _shortcut, event| {
-                        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                            let _ = app.emit_to("main", "rec-hotkey", ());
-                        }
-                    })
-                    .build()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let _ = app.emit_to("main", "rec-hotkey", ());
+                    }
                 })
-                .unwrap_or_else(|e| {
-                    eprintln!("recording hotkey: {e}");
-                    tauri_plugin_global_shortcut::Builder::new().build()
-                }),
+                .build(),
         )
         .manage(record::Rec::default())
         .manage(editor::EditorState::default())
         .setup(|a| {
+            // Another program (or a second Scaler) may own the hotkey: record without it then.
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                if let Err(e) = a.global_shortcut().register(record::HOTKEY) {
+                    eprintln!("recording hotkey {}: {e}", record::HOTKEY);
+                }
+            }
             let handle = a.handle().clone();
             let queue = Queue::start(
                 Box::new(move |u| match u {

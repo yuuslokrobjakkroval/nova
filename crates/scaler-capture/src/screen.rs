@@ -481,7 +481,21 @@ fn mix_system_audio(plan: &Plan, sys: &LoopbackResult, offset_s: f64) -> Result<
     a.extend(["-f".into(), "f32le".into(), "-ar".into(), sys.rate.to_string(), "-ac".into(), sys.channels.to_string(), "-i".into()]);
     a.push(path_str(&plan.sys_path)?);
     if plan.has_mic {
-        a.extend(["-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"].map(String::from));
+        // Track 1: the mix every player plays. Tracks 2 and 3: the microphone and the system
+        // sound on their own, so an export can clean the voice without touching app sounds or
+        // music, and set how loud they are (scaler-core audio.rs looks for these titles).
+        a.extend(
+            [
+                "-filter_complex",
+                "[0:a]asplit=2[m0][m1];[1:a]asplit=2[s0][s1];[m0][s0]amix=inputs=2:duration=first:normalize=0[a];[s1]apad[sys]",
+                "-map", "0:v", "-map", "[a]", "-map", "[m1]", "-map", "[sys]", "-shortest",
+                "-metadata:s:a:0", "title=Mix",
+                "-metadata:s:a:1", "title=Microphone",
+                "-metadata:s:a:2", "title=System sound",
+                "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0",
+            ]
+            .map(String::from),
+        );
     } else {
         a.extend(["-filter_complex", "[1:a]apad[a]", "-map", "0:v", "-map", "[a]", "-shortest"].map(String::from));
     }

@@ -6,13 +6,131 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::ffmpeg;
+use crate::probe::MediaInfo;
 
 pub const TARGET_I: f64 = -14.0;
 pub const TARGET_TP: f64 = -1.5;
 pub const TARGET_LRA: f64 = 11.0;
 
-/// Cuts low rumble (desk bumps, fans) and removes steady background hiss.
-pub(crate) const CLEANUP: &str = "highpass=f=80,afftdn=nf=-25";
+/// Titles of the extra tracks in Scaler's own recordings (scaler-capture screen.rs).
+pub const MIC_TITLE: &str = "Microphone";
+pub const SYSTEM_TITLE: &str = "System sound";
+
+/// Where the voice comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Voice {
+    /// One track, cleaned as a whole.
+    Track { track: usize },
+    /// A Scaler recording with the microphone and the system sound also on tracks of their
+    /// own: only the microphone is cleaned, and the system sound is mixed back under it.
+    Split { mic: usize, system: usize },
+}
+
+impl Voice {
+    /// `track` is the one asked for; the default (0, the mix) uses the separate tracks when the
+    /// recording has them.
+    pub fn detect(info: &MediaInfo, track: usize) -> Voice {
+        let find = |title: &str| info.audio_titles.iter().position(|t| t.eq_ignore_ascii_case(title));
+        match (track, find(MIC_TITLE), find(SYSTEM_TITLE)) {
+            (0, Some(mic), Some(system)) => Voice::Split { mic, system },
+            _ => Voice::Track { track },
+        }
+    }
+
+    /// The track to listen to for speech: pauses and captions.
+    pub fn speech_track(&self) -> usize {
+        match *self {
+            Voice::Track { track } => track,
+            Voice::Split { mic, .. } => mic,
+        }
+    }
+}
+
+/// What the cleanup found out about the voice track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Cleanup {
+    /// Mains hum (50 or 60 Hz) heard on the voice track.
+    pub hum_hz: Option<f64>,
+}
+
+/// Voice cleanup: cut rumble below the voice, notch out mains hum and its harmonics, then
+/// remove steady background noise (the noise level is tracked as it changes).
+pub fn cleanup_chain(c: &Cleanup) -> String {
+    let mut s = String::from("highpass=f=80");
+    if let Some(f) = c.hum_hz {
+        for k in 1..=4 {
+            s.push_str(&format!(",bandreject=f={:.0}:width_type=q:w=12", f * k as f64));
+        }
+    }
+    s.push_str(",afftdn=nr=18:nf=-40:tn=1");
+    s
+}
+
+/// `[<input>:a:..]` -> the voice (cleaned when `clean`), with the system sound at
+/// `system_volume` for split recordings -> `out` (a label such as `[src]`).
+pub fn source_graph(input: usize, voice: Voice, clean: bool, c: &Cleanup, system_volume: f64, out: &str) -> String {
+    let chain = if clean { cleanup_chain(c) } else { "anull".into() };
+    match voice {
+        Voice::Track { track } => format!("[{input}:a:{track}]{chain}{out}"),
+        Voice::Split { mic, system } => format!(
+            "[{input}:a:{mic}]{chain}[vmic];[{input}:a:{system}]volume={:.3}[vsys];[vmic][vsys]amix=inputs=2:duration=longest:normalize=0{out}",
+            system_volume.clamp(0.0, 1.0)
+        ),
+    }
+}
+
+/// Look for mains hum: narrow peaks at the harmonics of 50 or 60 Hz, well above the
+/// frequencies just beside them. Listens to the first two minutes.
+pub fn detect_hum(input: &Path, track: usize) -> Result<Option<f64>> {
+    let mut bands: Vec<(String, f64)> = Vec::new();
+    for base in [50.0, 60.0] {
+        for k in 1..=3 {
+            let f = base * k as f64;
+            for (tag, g) in [("p", 1.0), ("l", 0.88), ("h", 1.13)] {
+                bands.push((format!("b{}{}{tag}", base as u32, k), f * g));
+            }
+        }
+    }
+    let n = bands.len();
+    let mut graph = format!("[0:a:{track}]aresample=8000,pan=mono|c0=c0,asplit={n}");
+    for i in 0..n {
+        graph.push_str(&format!("[s{i}]"));
+    }
+    for (i, (name, f)) in bands.iter().enumerate() {
+        graph.push_str(&format!(";[s{i}]bandpass=f={f:.1}:width_type=q:w=30,astats@{name}=measure_perchannel=none:measure_overall=RMS_level"));
+        graph.push_str(if i + 1 == n { "[out]" } else { ",anullsink" });
+    }
+    let args: Vec<String> = vec![
+        "-hide_banner".into(), "-nostats".into(), "-t".into(), "120".into(),
+        "-i".into(), ffmpeg::path_arg(input)?,
+        "-filter_complex".into(), graph, "-map".into(), "[out]".into(), "-f".into(), "null".into(), "-".into(),
+    ];
+    let stderr = ffmpeg::run_with_progress(&args, None, 120.0, &mut |_| {})?;
+    Ok(hum_from_stats(&stderr))
+}
+
+fn hum_from_stats(stderr: &str) -> Option<f64> {
+    let level = |name: &str| -> Option<f64> {
+        let tag = format!("[astats@{name} ");
+        stderr.lines().filter(|l| l.contains(&tag)).find_map(|l| l.split("RMS level dB:").nth(1)).and_then(|v| v.trim().parse::<f64>().ok())
+    };
+    // How far the strongest harmonic stands above the frequencies beside it (hum is a narrow,
+    // steady peak; voice and music spread out). Measured: 7.9 dB on a humming USB mic,
+    // under 2 dB on a clean one.
+    let score = |base: u32| -> f64 {
+        (1..=3)
+            .filter_map(|k| {
+                let p = level(&format!("b{base}{k}p"))?;
+                let side = (level(&format!("b{base}{k}l"))? + level(&format!("b{base}{k}h"))?) / 2.0;
+                Some(p - side)
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let (s50, s60) = (score(50), score(60));
+    let (base, best) = if s50 >= s60 { (50.0, s50) } else { (60.0, s60) };
+    (best > 6.0).then_some(base)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Loudness {
@@ -38,25 +156,14 @@ fn loudnorm_base() -> String {
 }
 
 /// First pass: decode the audio once and let loudnorm report what it found.
-pub fn measure(
-    input: &Path,
-    track: usize,
-    clean: bool,
-    duration_s: f64,
-    on_progress: &mut dyn FnMut(f64),
-) -> Result<AudioLevel> {
-    let mut filter = String::new();
-    if clean {
-        filter.push_str(CLEANUP);
-        filter.push(',');
-    }
-    filter.push_str(&loudnorm_base());
-    filter.push_str(":print_format=json");
+/// `source` is a graph ending in `[src]` (see `source_graph`).
+pub fn measure(input: &Path, source: &str, duration_s: f64, on_progress: &mut dyn FnMut(f64)) -> Result<AudioLevel> {
+    let filter = format!("{source};[src]{}:print_format=json[out]", loudnorm_base());
 
     let args: Vec<String> = vec![
         "-hide_banner".into(), "-nostats".into(), "-progress".into(), "pipe:1".into(),
         "-i".into(), ffmpeg::path_arg(input)?,
-        "-map".into(), format!("0:a:{track}"), "-af".into(), filter,
+        "-filter_complex".into(), filter, "-map".into(), "[out]".into(),
         "-f".into(), "null".into(), "-".into(),
     ];
     let stderr = ffmpeg::run_with_progress(&args, None, duration_s, on_progress)?;
@@ -88,12 +195,9 @@ pub fn parse_loudnorm_json(stderr: &str) -> Result<Loudness> {
     })
 }
 
-/// The audio filter chain for the final encode.
-pub fn filter_chain(clean: bool, level: &AudioLevel) -> String {
+/// Loudness for the final encode (after `source_graph` and the cuts).
+pub fn filter_chain(level: &AudioLevel) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if clean {
-        parts.push(CLEANUP.into());
-    }
     match level {
         AudioLevel::Measured(l) => parts.push(format!(
             "{}:measured_I={:.2}:measured_TP={:.2}:measured_LRA={:.2}:measured_thresh={:.2}:offset={:.2}:linear=true",
@@ -143,9 +247,56 @@ mod tests {
     #[test]
     fn chain_for_measured_audio() {
         let l = parse_loudnorm_json(STDERR).unwrap();
-        let c = filter_chain(true, &AudioLevel::Measured(l));
-        assert!(c.starts_with("highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-27.61"));
+        let c = filter_chain(&AudioLevel::Measured(l));
+        assert!(c.starts_with("loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-27.61"));
         assert!(c.ends_with("linear=true,aresample=48000"));
-        assert_eq!(filter_chain(false, &AudioLevel::Silent), "aresample=48000");
+        assert_eq!(filter_chain(&AudioLevel::Silent), "aresample=48000");
+    }
+
+    #[test]
+    fn hum_notches_and_split_voice() {
+        assert_eq!(cleanup_chain(&Cleanup::default()), "highpass=f=80,afftdn=nr=18:nf=-40:tn=1");
+        let c = cleanup_chain(&Cleanup { hum_hz: Some(50.0) });
+        assert!(c.contains("bandreject=f=100:") && c.contains("bandreject=f=200:"));
+        let g = source_graph(1, Voice::Split { mic: 1, system: 2 }, true, &Cleanup::default(), 0.5, "[src]");
+        assert!(g.starts_with("[1:a:1]highpass") && g.contains("[1:a:2]volume=0.500[vsys]") && g.ends_with("normalize=0[src]"));
+        assert_eq!(source_graph(0, Voice::Track { track: 0 }, false, &Cleanup::default(), 0.5, "[src]"), "[0:a:0]anull[src]");
+    }
+
+    #[test]
+    fn split_tracks_are_found_by_title() {
+        let info = crate::probe::parse_ffprobe_json(
+            r#"{"streams":[{"codec_type":"video","width":1920,"height":1080,"r_frame_rate":"30/1"},
+            {"codec_type":"audio","tags":{"title":"Mix"}},{"codec_type":"audio","tags":{"title":"Microphone"}},
+            {"codec_type":"audio","tags":{"TITLE":"System sound"}}],"format":{"duration":"10"}}"#,
+        )
+        .unwrap();
+        assert_eq!(Voice::detect(&info, 0), Voice::Split { mic: 1, system: 2 });
+        assert_eq!(Voice::detect(&info, 2), Voice::Track { track: 2 });
+        assert_eq!(Voice::detect(&info, 0).speech_track(), 1);
+    }
+
+    /// `SCALER_HUM_FILE=<video> cargo test -p scaler-core hum_on_file -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn hum_on_file() {
+        let f = std::env::var("SCALER_HUM_FILE").expect("SCALER_HUM_FILE");
+        println!("hum: {:?}", detect_hum(Path::new(&f), 0).unwrap());
+    }
+
+    #[test]
+    fn hum_is_a_peak_above_its_neighbours() {
+        let mut log = String::new();
+        for base in [50u32, 60] {
+            for k in 1..=3 {
+                let peak = if base == 50 && k > 1 { -30.0 } else { -45.0 };
+                log += &format!("[astats@b{base}{k}p @ 0x1] RMS level dB: {peak}
+[astats@b{base}{k}l @ 0x1] RMS level dB: -44
+[astats@b{base}{k}h @ 0x1] RMS level dB: -46
+");
+            }
+        }
+        assert_eq!(hum_from_stats(&log), Some(50.0));
+        assert_eq!(hum_from_stats(&log.replace("-30", "-45")), None);
     }
 }

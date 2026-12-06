@@ -18,6 +18,8 @@ pub struct MediaInfo {
     /// Number of audio tracks. OBS can record the mic on its own track.
     pub audio_tracks: usize,
     pub audio_codec: Option<String>,
+    /// Each audio track's title ("" when untitled). Scaler recordings name theirs.
+    pub audio_titles: Vec<String>,
     /// e.g. "bt709", "smpte170m"; None when untagged.
     pub color_space: Option<String>,
     /// "tv" (limited) or "pc" (full); None when untagged.
@@ -75,6 +77,8 @@ struct Stream {
     disposition: Option<Disposition>,
     color_space: Option<String>,
     color_range: Option<String>,
+    #[serde(default)]
+    tags: std::collections::HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +134,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo> {
         bitrate_kbps: out.format.bit_rate.as_deref().and_then(|b| b.parse::<u64>().ok()).map(|b| b / 1000),
         audio_tracks: audio.len(),
         audio_codec: audio.first().and_then(|a| a.codec_name.clone()),
+        audio_titles: audio
+            .iter()
+            .map(|a| a.tags.iter().find(|(k, _)| k.eq_ignore_ascii_case("title")).map(|(_, v)| v.clone()).unwrap_or_default())
+            .collect(),
         color_space: video.color_space.clone(),
         color_range: video.color_range.clone(),
     })
@@ -151,7 +159,7 @@ mod tests {
         {"codec_type":"video","codec_name":"hevc","width":2560,"height":1440,
          "avg_frame_rate":"0/0","r_frame_rate":"60/1"},
         {"codec_type":"audio","codec_name":"aac"},
-        {"codec_type":"audio","codec_name":"aac"}
+        {"codec_type":"audio","codec_name":"aac","tags":{"title":"Microphone"}}
       ],
       "format": {"duration":"754.120000","bit_rate":"21000000"}
     }"#;
@@ -162,6 +170,7 @@ mod tests {
         assert_eq!((info.width, info.height), (2560, 1440));
         assert_eq!(info.fps, 60.0);
         assert_eq!(info.audio_tracks, 2);
+        assert_eq!(info.audio_titles, vec!["".to_string(), "Microphone".to_string()]);
         assert_eq!(info.bitrate_kbps, Some(21000));
         assert!((info.duration_s - 754.12).abs() < 1e-6);
     }

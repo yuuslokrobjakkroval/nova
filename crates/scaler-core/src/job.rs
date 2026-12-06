@@ -59,6 +59,8 @@ pub struct JobSpec {
     pub sharpen: f32,
     pub clean_audio: bool,
     pub audio_track: usize,
+    /// System sound volume under the voice (0-1), for recordings that keep it apart.
+    pub system_volume: f64,
     pub discord_mb: f64,
     pub cpu: bool,
     /// Overwrite outputs that already exist.
@@ -96,6 +98,7 @@ impl Default for JobSpec {
             sharpen: 0.4,
             clean_audio: true,
             audio_track: 0,
+            system_volume: 0.5,
             discord_mb: 10.0,
             cpu: false,
             force: false,
@@ -141,6 +144,7 @@ impl JobSpec {
             sharpen: self.sharpen,
             clean_audio: self.clean_audio,
             audio_track: self.audio_track,
+            system_volume: self.system_volume.clamp(0.0, 1.0),
             discord_target_mb: self.discord_mb,
             force_cpu: self.cpu,
             cut_silence: self.cut_silence,
