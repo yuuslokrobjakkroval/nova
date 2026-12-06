@@ -1073,11 +1073,10 @@ function ZoomLane({ pps, timeAt }: { pps: number; timeAt: (x: number) => number 
   return (
     <div
       className={cn("absolute inset-x-0 border-t border-border/50", off && "opacity-40 grayscale")}
-      title={off ? "Zoom is off: exports show the whole recording" : undefined}
       style={{ top: LANES.ruler, height: LANES.zoom }}
       onPointerDown={(e) => e.target === e.currentTarget && (useEditor.setState({ selected: null }), seek(timeAt(e.clientX)))}
       onDoubleClick={(e) => e.target === e.currentTarget && addZoomAt(timeAt(e.clientX))}
-      title="Double-click to add a zoom"
+      title={off ? "Zoom is off: exports show the whole recording" : "Double-click to add a zoom"}
     >
       {zooms.map((z, i) => {
         const on = selected?.kind === "zoom" && selected.i === i;
