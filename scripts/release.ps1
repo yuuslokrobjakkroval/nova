@@ -58,8 +58,12 @@ if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_K
 if (Get-Process obs64 -ErrorAction SilentlyContinue) { Write-Warning "OBS is running: the release build is CPU-heavy for a couple of minutes." }
 Push-Location $desktop
 try {
+  # cargo reports progress on stderr; Windows PowerShell 5.1 would treat that as an error under "Stop".
+  $ErrorActionPreference = "Continue"
   cargo tauri build
-  if ($LASTEXITCODE -ne 0) { throw "cargo tauri build failed" }
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = "Stop"
+  if ($code -ne 0) { throw "cargo tauri build failed (exit $code)" }
 } finally {
   Pop-Location
   Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
