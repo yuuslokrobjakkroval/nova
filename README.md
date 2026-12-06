@@ -27,7 +27,7 @@ Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for 
 ```sh
 cd apps/desktop/frontend && npm install   # once
 cd apps/desktop && cargo tauri dev        # development: Vite dev server with hot reload + the app
-.\scripts\release.ps1 -Version 0.2.0 -Notes "..."   # signed installer + latest.json for the updater
+.\scripts\release.ps1 0.1.1 "what changed"   # bump, signed build, tag, push, GitHub release, verify
 ```
 
 Drop recordings (or a folder) on the window, pick TikTok / YouTube / Discord and the editing options, and
@@ -42,11 +42,14 @@ engine as the CLI. A plain `cargo build -p scaler-desktop` debug build loads the
 
 **Updates.** System → Updates shows the installed version, checks GitHub Releases (automatically at start,
 unless turned off) and installs a new version with one click (the installer runs, Scaler restarts).
-Releases must be signed: `scripts/release.ps1` builds with the key in `%USERPROFILE%\.tauri\scaler.key`
-(back it up, and never put it in the repo; without it no update can be published to existing installs)
-and writes `dist-release/<version>/` with the installer and `latest.json`. Create a GitHub release tagged
-`v<version>` and attach both files. The repo is set in `apps/desktop/tauri.conf.json` →
-`plugins.updater.endpoints` (currently `yuuslokrobjakkroval/scaler`). A plain `cargo tauri build` now needs
+Releasing is one command, `.\scripts\release.ps1 <version> "<notes>"`. It checks first (on `main`, nothing
+uncommitted, up to date with GitHub, `gh` logged in, version newer, tag unused), then sets the version,
+builds the installer signed with `%USERPROFILE%\.tauri\scaler.key` (back it up and never commit it: without
+it no update can reach existing installs), commits and tags `v<version>`, pushes, creates the GitHub release
+with the installer and `latest.json`, and checks that the update address offers it. If the build fails the
+version change is undone. `-BuildOnly` makes a local signed build without touching git or GitHub. The repo is
+set in `apps/desktop/tauri.conf.json` → `plugins.updater.endpoints` (currently `yuuslokrobjakkroval/scaler`).
+A plain `cargo tauri build` now needs
 `TAURI_SIGNING_PRIVATE_KEY` set too, because the build signs its update files.
 
 For automated UI tests, debug builds accept `SCALER_DEVTOOLS_PORT=9333` (Chrome DevTools remote debugging)
