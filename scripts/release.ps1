@@ -99,11 +99,16 @@ if (-not $BuildOnly) {
   if ([int]$behind -gt 0) { Fail "GitHub has $behind commit(s) you don't have. Run  git pull  first." }
   if (Git tag --list "v$Version") { Fail "tag v$Version already exists locally" }
   if (Git ls-remote --tags origin "refs/tags/v$Version") { Fail "tag v$Version already exists on GitHub" }
+  # gh writes to stderr when something is missing; Windows PowerShell 5.1 would stop on that under "Stop".
+  $ErrorActionPreference = "Continue"
   $vis = & $gh repo view $repo --json visibility -q .visibility 2>$null
-  if ($LASTEXITCODE -ne 0) { Fail "the releases repo github.com/$repo does not exist. Create it (public, with a README):`n  & `"$gh`" repo create $repo --public --add-readme" }
-  if ($vis -ne "PUBLIC") { Fail "github.com/$repo is $vis; it must be public or installed apps cannot see updates" }
+  $repoCode = $LASTEXITCODE
   & $gh release view "v$Version" --repo $repo *> $null
-  if ($LASTEXITCODE -eq 0) { Fail "github.com/$repo already has a release v$Version" }
+  $releaseCode = $LASTEXITCODE
+  $ErrorActionPreference = "Stop"
+  if ($repoCode -ne 0) { Fail "the releases repo github.com/$repo does not exist. Create it (public, with a README):`n  & `"$gh`" repo create $repo --public --add-readme" }
+  if ($vis -ne "PUBLIC") { Fail "github.com/$repo is $vis; it must be public or installed apps cannot see updates" }
+  if ($releaseCode -eq 0) { Fail "github.com/$repo already has a release v$Version" }
   Write-Host "Releasing $current -> $Version to github.com/$repo"
 }
 
