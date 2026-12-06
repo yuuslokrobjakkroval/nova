@@ -410,6 +410,17 @@ impl Job {
         }
         let t0 = video_t0.unwrap_or(self.spawned);
 
+        // The cursor log as recorded (our clock); placed on the video's clock below.
+        let raw = cursor.finish(self.plan.final_path.to_str().map(str::to_owned));
+        // ffmpeg reports progress after the encoder's buffering, so `t0` comes out late and
+        // everything logged would land early in the video (click rings before the click).
+        // Measure the difference from the video itself: where the log moves the cursor, the
+        // picture changes.
+        let t0 = match scaler_core::sync::video_lag(&self.plan.part_path, &shifted(&raw, t0, self.spawned)) {
+            Ok(Some(lag)) => shift_instant(t0, -lag),
+            _ => shift_instant(t0, -DEFAULT_LAG_S),
+        };
+
         // Mix system audio in (or just give the file its name).
         let mut warning = None;
         match system {
@@ -435,11 +446,7 @@ impl Job {
         let _ = std::fs::remove_file(&self.plan.sys_path);
 
         // The cursor log, moved onto the video's clock.
-        let mut log = cursor.finish(self.plan.final_path.to_str().map(str::to_owned));
-        let shift = t0.saturating_duration_since(self.spawned).as_millis() as u64;
-        log.moves = log.moves.into_iter().filter(|m| m.0 >= shift).map(|(t, x, y)| (t - shift, x, y)).collect();
-        log.clicks = log.clicks.into_iter().filter(|m| m.0 >= shift).map(|(t, x, y)| (t - shift, x, y)).collect();
-        log.keys = log.keys.into_iter().filter(|t| *t >= shift).map(|t| t - shift).collect();
+        let log = shifted(&raw, t0, self.spawned);
         let cursor_path = scaler_core::CursorLog::sidecar_path(&self.plan.final_path);
         let cursor = log.save(&cursor_path).ok().map(|_| cursor_path);
 
@@ -451,6 +458,29 @@ impl Job {
         let useful: Vec<&String> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
         useful.iter().rev().take(3).rev().map(|s| s.trim()).collect::<Vec<_>>().join(" | ")
     }
+}
+
+/// When the video cannot tell (the cursor hardly moved): the lag measured with NVENC.
+const DEFAULT_LAG_S: f64 = 0.55;
+
+fn shift_instant(t: Instant, by_s: f64) -> Instant {
+    let d = Duration::from_secs_f64(by_s.abs());
+    if by_s >= 0.0 { t + d } else { t.checked_sub(d).unwrap_or(t) }
+}
+
+/// The log moved onto a clock that starts at `t0` (`spawned` is the log's own time 0).
+fn shifted(raw: &scaler_core::CursorLog, t0: Instant, spawned: Instant) -> scaler_core::CursorLog {
+    let mut log = raw.clone();
+    // Times are ms since `spawned`; t0 may also be (a little) before it.
+    let shift = signed_secs(t0, spawned) * 1000.0;
+    let at = |t: u64| -> Option<u64> {
+        let v = t as f64 - shift;
+        (v >= 0.0).then_some(v.round() as u64)
+    };
+    log.moves = raw.moves.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
+    log.clicks = raw.clicks.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
+    log.keys = raw.keys.iter().filter_map(|&t| at(t)).collect();
+    log
 }
 
 /// `a - b` in seconds, negative when `a` is earlier.

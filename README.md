@@ -30,11 +30,16 @@ cd apps/desktop && cargo tauri dev        # development: Vite dev server with ho
 .\scripts\release.ps1 0.1.1 "what changed"   # bump, signed build, tag, push, GitHub release, verify
 ```
 
-Drop recordings (or a folder) on the window, pick TikTok / YouTube / Discord and the editing options, and
-watch the queue. Jobs run one at a time on the GPU; each can be cancelled (ffmpeg is stopped and the
-half-written file removed). The app also runs the **cursor tracker** (start it before recording, or tick
-"Start with Scaler") and can **watch the OBS folder**, queueing each new recording once OBS finishes it.
-Settings are remembered; the OBS password only if you tick "Remember".
+The app has three pages: **Record** (the built-in recorder, which logs the cursor itself), **Edit** and
+**System**. Drop a recording on the window to open it in the editor. Exports run one at a time on the GPU
+in the background; the **Exports** drawer (bottom of the sidebar) shows them, and each can be cancelled
+(ffmpeg is stopped and the half-written file removed). The OBS cursor tracker and watch folder remain in
+the CLI (`scaler track`, `scaler batch --watch`) and the web server, not in the desktop app.
+
+The recorder lines the cursor log up with the video by measuring it: ffmpeg's progress reports come after
+the encoder's buffering (about 0.55 s with NVENC), so after each recording `scaler-core::sync` compares
+where the log moves the cursor with where the picture changes, and shifts the log and the system sound by
+the lag it finds.
 
 **Editor.** Edit (or "Edit" on a fresh take or a queued job) opens a recording with the export look and the
 camera applied, so you see the result before exporting, in 9:16 or 16:9. The timeline has a zoom lane (drag
@@ -50,8 +55,10 @@ The UI is React + TypeScript with shadcn/ui and Tailwind in `apps/desktop/fronte
 engine as the CLI. A plain `cargo build -p scaler-desktop` debug build loads the dev server at
 `http://localhost:1420` (`npm run dev` in `frontend`); release builds embed `frontend/dist`.
 
-**Updates.** System → Updates shows the installed version, checks GitHub Releases (automatically at start,
-unless turned off) and installs a new version with one click (the installer runs, Scaler restarts).
+**Updates.** Scaler checks GitHub Releases at start, every two hours and when you come back to the window
+(unless turned off in System → Updates). A new version shows as a toast and a card in the sidebar; one
+click downloads it, installs it over the current version (no uninstall; recordings and settings stay) and
+restarts. It waits while you record or export.
 Releasing is one command, `.\scripts\release.ps1 <version> "<notes>"`. It checks first (on `main`, nothing
 uncommitted, up to date with GitHub, `gh` logged in, version newer, tag unused), then sets the version,
 builds the installer signed with `%USERPROFILE%\.tauri\scaler.key` (back it up and never commit it: without
@@ -193,6 +200,7 @@ crates/
     captions.rs    whisper-cli, word grouping, SRT / styled ASS
     cursor.rs      cursor log format (shared with the tracker)
     zoom.rs        clicks -> zoom segments, eased camera path, click rings
+    sync.rs        measures how far a video lags its cursor log
     edit.rs        editor zooms and cuts, saved as <name>.scaler.json
     style.rs       backgrounds, padding, corners, shadow, layout
     render.rs      decode -> composite -> encode frame pipeline

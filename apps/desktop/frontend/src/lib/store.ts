@@ -139,6 +139,8 @@ interface Store {
   player: { title: string; url: string } | null;
   /** Export settings drawer on narrow screens. */
   settingsOpen: boolean;
+  /** Desktop: the exports drawer. */
+  exportsOpen: boolean;
 
   // desktop updates
   update: UpdateInfo;
@@ -176,6 +178,7 @@ export const useStore = create<Store>((set, get) => ({
   uploads: [],
   player: null,
   settingsOpen: false,
+  exportsOpen: false,
 
   update: NO_UPDATE,
 
@@ -274,8 +277,14 @@ export async function addPaths(paths: string[] | null | undefined) {
     const r = await backend.addFiles(paths, st.spec());
     r.added.forEach(st.upsertJob);
     if (r.added.length) {
-      toast.success(`Added ${r.added.length} recording${r.added.length > 1 ? "s" : ""} to the queue`);
-      st.setPage("queue");
+      if (isDesktop)
+        toast.success(`Exporting ${r.added.length > 1 ? `${r.added.length} recordings` : r.added[0].name}`, {
+          action: { label: "Show", onClick: () => useStore.setState({ exportsOpen: true }) },
+        });
+      else {
+        toast.success(`Added ${r.added.length} recording${r.added.length > 1 ? "s" : ""} to the queue`);
+        st.setPage("queue");
+      }
     } else if (r.ignored.length) {
       const names = r.ignored.map((p) => p.split(/[\\/]/).pop()).join(", ");
       toast.error(`Nothing added: ${names} ${r.ignored.length > 1 ? "are" : "is"} not a recording or already queued.`);

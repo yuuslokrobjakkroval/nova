@@ -17,8 +17,11 @@ import { Player } from "@/components/player";
 import { backend, on } from "@/lib/backend";
 import { basename } from "@/lib/format";
 import { isDesktop } from "@/lib/platform";
-import { addPaths, fail, runDoctor, startTracker, startWatch, useStore } from "@/lib/store";
-import { checkForUpdate, loadVersion } from "@/lib/updater";
+import { ExportsSheet } from "@/components/exports-sheet";
+import { openInEditor } from "@/lib/editor";
+import { fail, runDoctor, useStore } from "@/lib/store";
+import type { JobView } from "@/lib/types";
+import { checkForUpdate, loadVersion, watchForUpdates } from "@/lib/updater";
 import { addFiles, connectEvents, loadJobs, uploadsBusy } from "@/lib/web";
 import { LoginPage } from "@/pages/login";
 import { EditPage } from "@/pages/edit";
@@ -26,8 +29,15 @@ import { QueuePage } from "@/pages/queue";
 import { RecordPage } from "@/pages/record";
 import { subscribeRecorder } from "@/lib/recorder";
 import { SystemPage } from "@/pages/system";
-import { TrackerPage } from "@/pages/tracker";
-import { WatchPage } from "@/pages/watch";
+
+/** Desktop: say when an export finishes (the exports drawer is usually closed). */
+function jobFinishedToast(j: JobView) {
+  if (useStore.getState().exportsOpen) return;
+  const file = j.report?.outputs.flatMap((o) => o.files)[0]?.path;
+  if (j.state === "done")
+    toast.success(`Exported ${j.name}`, file ? { action: { label: "Show file", onClick: () => void backend.reveal(file).catch(fail) } } : undefined);
+  else if (j.state === "failed") toast.error(`Export failed: ${j.name}`, { description: j.error ?? undefined, action: { label: "Details", onClick: () => useStore.setState({ exportsOpen: true }) } });
+}
 
 let booted = false; // the initial load runs once, even when StrictMode mounts twice
 
@@ -37,7 +47,11 @@ function useDesktop(onConfirmClose: () => void) {
     if (!isDesktop) return;
     const st = useStore.getState;
     const subs = [
-      on("job", (j) => st().upsertJob(j)),
+      on("job", (j) => {
+        const before = st().jobs[j.id]?.state;
+        st().upsertJob(j);
+        if (before && before !== j.state) jobFinishedToast(j);
+      }),
       on("job-progress", (m) => st().progress(m.id, m.stage, m.progress)),
       on("tracker", (ev) => {
         useStore.setState((s) => ({ tracker: { running: ev.kind !== "stopped" && s.tracker.running, last: ev } }));
@@ -48,7 +62,10 @@ function useDesktop(onConfirmClose: () => void) {
       on("drop-hover", (h) => useStore.setState({ dropHover: h })),
       on("files-dropped", (paths) => {
         useStore.setState({ dropHover: false });
-        void addPaths(paths);
+        // A recording dropped on the window opens in the editor.
+        const video = paths.find((p) => /\.(mkv|mp4|mov|webm|m4v|flv|avi)$/i.test(p));
+        if (video) void openInEditor(video);
+        else toast.error("Drop a video file (mkv, mp4, mov…) to edit it.");
       }),
       on("confirm-close", onConfirmClose),
       ...subscribeRecorder(),
@@ -76,28 +93,19 @@ function useDesktop(onConfirmClose: () => void) {
           console.error(e);
         }
 
-        try {
-          const t = await backend.trackerStatus();
-          if (t.running) useStore.setState({ tracker: { running: true, last: t.last } });
-          else if (st().ui.trackerAuto) await startTracker();
-        } catch (e) {
-          console.error(e);
-        }
-
-        try {
-          const w = await backend.watchStatus();
-          if (w.folder) useStore.setState({ watch: { folder: w.folder } });
-          else if (st().ui.watching && st().ui.watchFolder) await startWatch();
-        } catch (e) {
-          console.error(e);
-        }
+        // The OBS cursor tracker and the watch folder are gone from the app (the built-in
+        // recorder logs the cursor itself); they no longer start on their own.
 
         // Look for a new version a little after start, so it never slows the window down.
         if (st().ui.autoUpdate && !import.meta.env.DEV) setTimeout(() => void checkForUpdate(true), 8000);
       })();
     }
+    const stopWatching = import.meta.env.DEV ? () => {} : watchForUpdates();
 
-    return () => subs.forEach((p) => p.then((un) => un()));
+    return () => {
+      stopWatching();
+      subs.forEach((p) => p.then((un) => un()));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
@@ -165,8 +173,8 @@ function DropOverlay() {
         <div className="grid size-16 place-items-center rounded-2xl bg-primary/15 text-primary">
           <Upload className="size-8" />
         </div>
-        <div className="text-lg font-semibold">{isDesktop ? "Drop to add to the queue" : "Drop to upload"}</div>
-        <div className="text-sm text-muted-foreground">{isDesktop ? "Recordings or folders of recordings" : "Recordings, and their .cursor.json if you have one"}</div>
+        <div className="text-lg font-semibold">{isDesktop ? "Drop to edit" : "Drop to upload"}</div>
+        <div className="text-sm text-muted-foreground">{isDesktop ? "A recording opens in the editor" : "Recordings, and their .cursor.json if you have one"}</div>
       </div>
     </div>
   );
@@ -196,13 +204,12 @@ export default function App() {
         <main className="flex min-h-0 min-w-0 flex-1">
           {page === "record" && isDesktop && <RecordPage />}
           {page === "edit" && isDesktop && <EditPage />}
-          {page === "queue" && <QueuePage />}
-          {page === "tracker" && isDesktop && <TrackerPage />}
-          {page === "watch" && isDesktop && <WatchPage />}
+          {page === "queue" && !isDesktop && <QueuePage />}
           {page === "system" && <SystemPage />}
         </main>
       </div>
       <DropOverlay />
+      {isDesktop && <ExportsSheet />}
       {!isDesktop && <Player />}
 
       <AlertDialog open={closing} onOpenChange={setClosing}>

@@ -426,7 +426,7 @@ export async function exportEdited() {
   try {
     const r = await backend.addFiles([data.path], { ...spec, reframe: edit.zooms?.length || data.has_cursor ? "auto" : spec.reframe, edit });
     r.added.forEach(st.upsertJob);
-    if (r.added.length) toast.success(`Exporting ${basename(data.path)}`, { action: { label: "Show queue", onClick: () => st.setPage("queue") } });
+    if (r.added.length) toast.success(`Exporting ${basename(data.path)}`, { action: { label: "Show", onClick: () => useStore.setState({ exportsOpen: true }) } });
     else toast.error("It is already in the queue.");
   } catch (e) {
     fail(e);

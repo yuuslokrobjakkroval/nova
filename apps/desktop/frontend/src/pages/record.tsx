@@ -9,7 +9,7 @@ import {
   Circle,
   Crop,
   FolderOpen,
-  ListPlus,
+  Upload,
   Loader2,
   Mic,
   MicOff,
@@ -499,7 +499,7 @@ function Options() {
         <Switch checked={prefs.minimize} onCheckedChange={(minimize) => setPrefs({ minimize })} />,
       )}
       {row(
-        "Add to the queue when I stop",
+        "Export when I stop",
         "Process each new recording with your export settings straight away.",
         <Switch checked={prefs.autoQueue} onCheckedChange={(autoQueue) => setPrefs({ autoQueue })} />,
       )}
@@ -553,7 +553,7 @@ function TakeCard() {
           <FolderOpen /> Show
         </Button>
         <Button variant="secondary" size="sm" onClick={() => void addPaths([last.path])}>
-          <ListPlus /> Add to queue
+          <Upload /> Export
         </Button>
         <Button size="sm" onClick={() => void openInEditor(last.path)}>
           <Clapperboard /> Edit

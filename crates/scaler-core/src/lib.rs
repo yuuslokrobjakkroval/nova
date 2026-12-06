@@ -25,6 +25,7 @@ pub mod probe;
 pub mod queue;
 pub mod render;
 pub mod style;
+pub mod sync;
 pub mod zoom;
 
 pub use cursor::CursorLog;

@@ -1,8 +1,10 @@
-import { Circle, Clapperboard, Cpu, FolderSync, ListVideo, Moon, MousePointerClick, Server, Sparkles, Sun } from "lucide-react";
+import { Circle, Clapperboard, Cpu, ListVideo, Loader2, Moon, Server, Sparkles, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dot, type Tone } from "@/components/bits";
+import { ExportsButton } from "@/components/exports-sheet";
+import { installUpdate } from "@/lib/updater";
 import { trackerLook } from "@/pages/tracker";
 import { useRec } from "@/lib/recorder";
 import { isDesktop } from "@/lib/platform";
@@ -20,9 +22,6 @@ const NAV: NavDef[] = isDesktop
   ? [
       { page: "record", icon: <Circle />, label: "Record" },
       { page: "edit", icon: <Clapperboard />, label: "Edit" },
-      { page: "queue", icon: <ListVideo />, label: "Queue" },
-      { page: "tracker", icon: <MousePointerClick />, label: "Cursor tracker" },
-      { page: "watch", icon: <FolderSync />, label: "Watch folder" },
       { page: "system", icon: <Cpu />, label: "System" },
     ]
   : [
@@ -118,15 +117,12 @@ function Brand() {
 }
 
 export function AppSidebar() {
-  const tracker = useStore((s) => s.tracker);
   const caps = useStore((s) => s.caps);
   const checks = useStore((s) => s.checks);
   const live = useStore((s) => s.live);
   const update = useStore((s) => s.update);
   const serverVersion = useStore((s) => s.serverVersion);
-  const setPage = useStore((s) => s.setPage);
 
-  const look = trackerLook(tracker.running, tracker.last);
   const detail = (n: string) => checks.find((c) => c.name === n)?.detail ?? "";
   const version = isDesktop ? update.current : serverVersion;
 
@@ -142,17 +138,32 @@ export function AppSidebar() {
         ))}
       </div>
 
-      {isDesktop && update.phase === "available" && (
+      {isDesktop && (
+        <div className="px-3 pb-2">
+          <ExportsButton className="w-full justify-start px-2.5 text-sidebar-foreground/70" />
+        </div>
+      )}
+
+      {isDesktop && (update.phase === "available" || update.phase === "downloading" || update.phase === "installing") && (
         <div className="px-3 pb-3">
           <button
             type="button"
-            onClick={() => setPage("system")}
-            className="flex w-full items-center gap-2.5 rounded-lg border border-primary/30 bg-primary/10 p-2.5 text-left transition-colors hover:bg-primary/15"
+            disabled={update.phase !== "available"}
+            onClick={() => void installUpdate()}
+            className="flex w-full items-center gap-2.5 rounded-lg border border-primary/30 bg-primary/10 p-2.5 text-left transition-colors hover:bg-primary/15 disabled:cursor-default"
           >
-            <Sparkles className="size-4 shrink-0 text-primary" />
+            {update.phase === "available" ? <Sparkles className="size-4 shrink-0 text-primary" /> : <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">Update available</span>
-              <span className="block text-[11px] text-sidebar-foreground/60">Version {update.version}</span>
+              <span className="block text-xs font-medium">
+                {update.phase === "available" ? `Update to ${update.version}` : update.phase === "downloading" ? "Downloading update…" : "Installing, restarting…"}
+              </span>
+              <span className="block text-[11px] text-sidebar-foreground/60">
+                {update.phase === "available"
+                  ? "Click to install and restart"
+                  : update.total
+                    ? `${Math.round((update.downloaded / update.total) * 100)}%`
+                    : "Scaler restarts by itself"}
+              </span>
             </span>
           </button>
         </div>
@@ -171,7 +182,7 @@ export function AppSidebar() {
             <StatusLine tone={caps.whisper ? "ok" : "warn"} label={caps.whisper ? "Captions ready" : "Captions unavailable"} detail={`${detail("whisper")}\n${detail("model")}`} />
           </>
         )}
-        {isDesktop ? <StatusLine tone={look.tone} label={look.label} /> : <StatusLine tone={live ? "ok" : "warn"} label={live ? "Live" : "Reconnecting…"} pulse={!live} />}
+        {!isDesktop && <StatusLine tone={live ? "ok" : "warn"} label={live ? "Live" : "Reconnecting…"} pulse={!live} />}
         <div className="flex items-center justify-between pt-2 pl-2.5">
           <span className="text-[11px] text-sidebar-foreground/40">{version ? `v${version}` : ""}</span>
           <ThemeButton />

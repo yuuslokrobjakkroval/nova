@@ -8,12 +8,42 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { toast } from "sonner";
 
 import { errorText } from "./backend";
+import { useRec } from "./recorder";
 import { useStore } from "./store";
 
 export type { UpdateInfo, UpdatePhase } from "./update-state";
 import type { UpdateInfo } from "./update-state";
 
 let pending: Update | null = null;
+let announced: string | null = null;
+
+const HOURS_2 = 2 * 60 * 60 * 1000;
+const MIN_30 = 30 * 60 * 1000;
+
+/** Look for updates now and then while the app stays open, not only at start. */
+export function watchForUpdates() {
+  const due = (gap: number) => {
+    const { autoUpdate } = useStore.getState().ui;
+    const last = useStore.getState().update.checkedAt ?? 0;
+    return autoUpdate && Date.now() - last > gap;
+  };
+  const timer = setInterval(() => due(HOURS_2) && void checkForUpdate(true), 10 * 60 * 1000);
+  const onFocus = () => due(MIN_30) && void checkForUpdate(true);
+  window.addEventListener("focus", onFocus);
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener("focus", onFocus);
+  };
+}
+
+/** Something that an update (which closes the app) would cut short. */
+function busy(): string | null {
+  const st = useStore.getState();
+  const exporting = Object.values(st.jobs).some((j) => j.state === "queued" || j.state === "running");
+  if (useRec.getState().phase !== "idle") return "Finish the recording first, then update.";
+  if (exporting) return "Exports are still running; update when they finish.";
+  return null;
+}
 
 const set = (p: Partial<UpdateInfo>) => useStore.setState((s) => ({ update: { ...s.update, ...p } }));
 
@@ -35,10 +65,15 @@ export async function checkForUpdate(quiet = false) {
     pending = u;
     if (u) {
       set({ phase: "available", version: u.version, notes: u.body ?? null, date: u.date ?? null, checkedAt: Date.now() });
-      toast.info(`Scaler ${u.version} is available`, {
-        action: { label: "View", onClick: () => useStore.getState().setPage("system") },
-        duration: 10000,
-      });
+      // Once per version: the regular checks would otherwise repeat it.
+      if (announced !== u.version) {
+        announced = u.version;
+        toast.info(`Scaler ${u.version} is available`, {
+          description: "Installs over this version and restarts. Your recordings and settings stay.",
+          action: { label: "Update now", onClick: () => void installUpdate() },
+          duration: 20000,
+        });
+      }
     } else {
       set({ phase: "latest", version: null, notes: null, checkedAt: Date.now() });
       if (!quiet) toast.success("You have the latest version");
@@ -52,6 +87,8 @@ export async function checkForUpdate(quiet = false) {
 /** Download, install (the installer closes the app) and start the new version. */
 export async function installUpdate() {
   if (!pending) return;
+  const why = busy();
+  if (why) return void toast.error(why);
   set({ phase: "downloading", downloaded: 0, total: null, error: null });
   try {
     await pending.downloadAndInstall((ev) => {
