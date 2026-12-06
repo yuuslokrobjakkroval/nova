@@ -1,0 +1,5 @@
+/target/
+/dist-release/
+node_modules/
+apps/desktop/frontend/dist/
+*.key

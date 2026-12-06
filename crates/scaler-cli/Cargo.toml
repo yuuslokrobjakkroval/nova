@@ -1,0 +1,17 @@
+[package]
+name = "scaler-cli"
+description = "Command-line front-end for scaler-core"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "scaler"
+path = "src/main.rs"
+
+[dependencies]
+scaler-core.workspace = true
+scaler-capture.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+indicatif.workspace = true
+serde_json.workspace = true

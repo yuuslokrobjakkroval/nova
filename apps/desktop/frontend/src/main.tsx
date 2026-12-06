@@ -1,0 +1,33 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { ThemeProvider } from "@/lib/theme";
+
+import "./index.css";
+import App from "./App";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { isDesktop } from "@/lib/platform";
+
+// Desktop app: no browser context menu, except on text people may want to copy.
+if (isDesktop) {
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest("input, textarea, .selectable, pre")) e.preventDefault();
+  });
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <ThemeProvider>
+      <TooltipProvider delayDuration={300}>
+        <App />
+        <Toaster position="bottom-right" richColors closeButton />
+      </TooltipProvider>
+    </ThemeProvider>
+  </StrictMode>,
+);
+
+// Dev builds: let UI tests drive the store over the DevTools protocol.
+if (import.meta.env.DEV) {
+  void import("@/lib/store").then((m) => Object.assign(window, { __store: m.useStore }));
+}

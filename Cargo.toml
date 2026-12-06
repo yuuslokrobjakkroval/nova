@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/scaler-core", "crates/scaler-capture", "crates/scaler-cli", "apps/desktop", "apps/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+scaler-core = { path = "crates/scaler-core" }
+scaler-capture = { path = "crates/scaler-capture" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+indicatif = "0.17"
+
+[profile.release]
+lto = "thin"
+
+# Debug builds (e.g. the desktop app during development) still need a fast compositor.
+[profile.dev.package.scaler-core]
+opt-level = 3
+
+[profile.dev.package.fast_image_resize]
+opt-level = 3
