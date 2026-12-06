@@ -7,9 +7,9 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Slider } from "@/components/ui/slider";
+import { Slider } from "@/components/arc/slider/slider";
 import { Switch } from "@/components/ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
 import { LookSection } from "@/components/look-section";
@@ -66,15 +66,7 @@ function SliderField({
   step: number;
   onChange: (v: number) => void;
 }) {
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between text-sm">
-        <Label>{label}</Label>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">{display}</span>
-      </div>
-      <Slider value={[value]} min={min} max={max} step={step} onValueChange={([v]) => onChange(v)} />
-    </div>
-  );
+  return <Slider label={label} value={value} min={min} max={max} step={step} format={() => display} onValueChange={onChange} />;
 }
 
 /** The settings themselves; shown in the side panel or, on narrow screens, a drawer. */
@@ -290,28 +282,18 @@ export function SettingsBody() {
 
         <Section title="Vertical framing" badge="TikTok">
           <div className={cn("space-y-3", !vertical && "opacity-60")}>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              className="w-full"
+            <SegmentedControl
+              label="Vertical framing"
+              fullWidth
+              options={[
+                { value: "automatic", label: "Automatic" },
+                { value: "auto", label: "Follow" },
+                { value: "fit", label: "Whole" },
+                { value: "crop", label: "Crop" },
+              ]}
               value={s.reframe || "automatic"}
-              onValueChange={(v) => v && set({ reframe: (v === "automatic" ? "" : v) as Reframe })}
-            >
-              <ToggleGroupItem value="automatic" className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                Automatic
-              </ToggleGroupItem>
-              <ToggleGroupItem value="auto" className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                Follow
-              </ToggleGroupItem>
-              <ToggleGroupItem value="fit" className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                Whole
-              </ToggleGroupItem>
-              <ToggleGroupItem value="crop" className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                Crop
-              </ToggleGroupItem>
-            </ToggleGroup>
+              onValueChange={(v) => set({ reframe: (v === "automatic" ? "" : v) as Reframe })}
+            />
             <p className="flex gap-1.5 text-xs text-muted-foreground">
               <Info className="mt-px size-3.5 shrink-0" />
               {REFRAME_HELP[s.reframe]}
@@ -320,24 +302,16 @@ export function SettingsBody() {
             {(s.reframe === "" || s.reframe === "auto") && (
               <div className="flex items-center justify-between gap-3">
                 <Label className="text-sm">Window shape</Label>
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
+                <SegmentedControl
+                  label="Window shape"
+                  options={[
+                    { value: "1", label: "1:1" },
+                    { value: "1.3333", label: "4:3" },
+                    { value: "1.7778", label: "16:9" },
+                  ]}
                   value={String(s.window_aspect)}
-                  onValueChange={(v) => v && set({ window_aspect: Number(v) })}
-                >
-                  {[
-                    ["1", "1:1"],
-                    ["1.3333", "4:3"],
-                    ["1.7778", "16:9"],
-                  ].map(([v, l]) => (
-                    <ToggleGroupItem key={v} value={v} className="px-3 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                      {l}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                  onValueChange={(v) => set({ window_aspect: Number(v) })}
+                />
               </div>
             )}
             {zoomMode && (

@@ -31,9 +31,11 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Slider } from "@/components/ui/slider";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Button as ArcButton } from "@/components/arc/button/button";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+import { Slider } from "@/components/arc/slider/slider";
+import { Slider as MiniSlider } from "@/components/ui/slider";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/arc/tabs/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlatformBadge } from "@/components/bits";
 import { LookSection } from "@/components/look-section";
@@ -277,25 +279,26 @@ function Header() {
         </div>
       </div>
 
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={view} onValueChange={(v) => v && setView(v as typeof view)}>
-        <ToggleGroupItem value="9:16" className="px-3 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-          9:16
-        </ToggleGroupItem>
-        <ToggleGroupItem value="16:9" className="px-3 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-          16:9
-        </ToggleGroupItem>
-      </ToggleGroup>
+      <SegmentedControl
+        label="Preview shape"
+        options={[
+          { value: "9:16", label: "9:16" },
+          { value: "16:9", label: "16:9" },
+        ]}
+        value={view}
+        onValueChange={(v) => setView(v as typeof view)}
+      />
       <Button variant="ghost" size="sm" onClick={() => void pickAndOpen()}>
         <FolderOpen /> Open
       </Button>
-      <Button size="sm" onClick={() => void exportEdited()} disabled={!presets.length}>
-        <Upload /> Export
+      <ArcButton size="sm" onClick={() => void exportEdited()} disabled={!presets.length}>
+        <Upload className="size-4" /> Export
         <span className="ml-1 flex gap-0.5">
           {presets.map((p) => (
             <PlatformBadge key={p} p={p} className="h-4 bg-primary-foreground/15 px-1 text-[10px] text-primary-foreground" />
           ))}
         </span>
-      </Button>
+      </ArcButton>
     </header>
   );
 }
@@ -606,9 +609,9 @@ function Inspector() {
             <SettingsBody />
           </ScrollArea>
           <div className="border-t p-3">
-            <Button className="w-full" onClick={() => void exportEdited()}>
-              <Upload /> Export with these edits
-            </Button>
+            <ArcButton className="w-full" onClick={() => void exportEdited()}>
+              <Upload className="size-4" /> Export with these edits
+            </ArcButton>
           </div>
         </TabsContent>
       </Tabs>
@@ -660,29 +663,14 @@ function EditTab() {
           <button type="button" className="font-mono text-xs text-muted-foreground tabular-nums hover:text-foreground" onClick={() => seek(z.start)}>
             {fmt(z.start)} → {fmt(z.end)} ({(z.end - z.start).toFixed(1)} s)
           </button>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-sm">
-              <Label>Depth</Label>
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">{z.depth.toFixed(2)}×</span>
-            </div>
-            <Slider value={[z.depth]} min={1.25} max={3} step={0.05} onValueChange={([depth]) => updateZoom(selected.i, { depth })} />
-          </div>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            className="w-full"
+          <Slider label="Depth" value={z.depth} min={1.25} max={3} step={0.05} format={(v) => `${v.toFixed(2)}×`} onValueChange={(depth) => updateZoom(selected.i, { depth })} />
+          <SegmentedControl
+            label="Camera"
+            fullWidth
+            options={[{ value: "hold", label: "Hold on a spot" }, ...(data.has_cursor ? [{ value: "follow", label: "Follow cursor" }] : [])]}
             value={z.follow ? "follow" : "hold"}
-            onValueChange={(v) => v && updateZoom(selected.i, { follow: v === "follow" })}
-          >
-            <ToggleGroupItem value="hold" className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-              <Crosshair /> Hold on a spot
-            </ToggleGroupItem>
-            <ToggleGroupItem value="follow" disabled={!data.has_cursor} className="flex-1 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-              <MousePointer2 /> Follow cursor
-            </ToggleGroupItem>
-          </ToggleGroup>
+            onValueChange={(v) => updateZoom(selected.i, { follow: v === "follow" })}
+          />
           <p className="text-xs text-muted-foreground">
             {z.follow ? "The camera pans with the cursor while zoomed." : "Pause and drag the box in the preview to choose the spot."}
           </p>
@@ -729,27 +717,20 @@ function EditTab() {
               : `${zooms.length} zoom${zooms.length === 1 ? "" : "s"} from your clicks. Change any of them and they become yours.`}
         </p>
         {!manual && data.has_cursor && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-sm">
-              <Label>Automatic depth</Label>
-              <span className="font-mono text-xs tabular-nums text-muted-foreground">{Number(zoomAuto).toFixed(1)}×</span>
-            </div>
-            <Slider value={[Number(zoomAuto)]} min={1.25} max={3} step={0.05} onValueChange={([v]) => set({ zoom_auto: v })} />
-          </div>
+          <Slider label="Automatic depth" value={Number(zoomAuto)} min={1.25} max={3} step={0.05} format={(v) => `${v.toFixed(1)}×`} onValueChange={(v) => set({ zoom_auto: v })} />
         )}
         <div className="flex items-center justify-between gap-3">
           <Label className="text-sm">Window shape (9:16)</Label>
-          <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={String(windowAspect)} onValueChange={(v) => v && set({ window_aspect: Number(v) })}>
-            {[
-              ["1", "1:1"],
-              ["1.3333", "4:3"],
-              ["1.7778", "16:9"],
-            ].map(([v, l]) => (
-              <ToggleGroupItem key={v} value={v} className="px-2 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                {l}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <SegmentedControl
+            label="Window shape"
+            options={[
+              { value: "1", label: "1:1" },
+              { value: "1.3333", label: "4:3" },
+              { value: "1.7778", label: "16:9" },
+            ]}
+            value={String(windowAspect)}
+            onValueChange={(v) => set({ window_aspect: Number(v) })}
+          />
         </div>
         <Button variant="outline" size="sm" className="w-full" onClick={() => addZoomAt(useEditor.getState().time)}>
           <ZoomIn /> Add zoom at playhead
@@ -924,7 +905,7 @@ function Timeline() {
         )}
         <div className="flex w-36 items-center gap-2">
           <ZoomIn className="size-3.5 text-muted-foreground" />
-          <Slider
+          <MiniSlider
             value={[Math.log(pps / fitPps)]}
             min={0}
             max={Math.max(0.1, Math.log(600 / fitPps))}

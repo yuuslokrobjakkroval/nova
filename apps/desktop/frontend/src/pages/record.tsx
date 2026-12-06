@@ -21,6 +21,7 @@ import {
   Volume2,
   VolumeX,
   Clapperboard,
+  AudioLines,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -29,8 +30,9 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { VoicePicker } from "@/components/pickers";
 import { PageHeader } from "@/components/bits";
 import { backend } from "@/lib/backend";
 import { basename, duration, size } from "@/lib/format";
@@ -96,6 +98,7 @@ export function RecordPage() {
 
           <RecordBar />
           <Options />
+          <VoiceCard />
           <TakeCard />
           {sources && !sources.nvenc && (
             <p className="text-xs text-muted-foreground">No NVIDIA encoder was found, so recordings use the CPU (x264). They look the same but use more CPU.</p>
@@ -483,14 +486,15 @@ function Options() {
       {row(
         "Frame rate",
         "30 fps is smooth for tutorials and keeps files small; 60 fps for fast motion.",
-        <ToggleGroup type="single" variant="outline" size="sm" value={String(prefs.fps)} onValueChange={(v) => v && setPrefs({ fps: Number(v) as 30 | 60 })}>
-          <ToggleGroupItem value="30" className="px-3">
-            30
-          </ToggleGroupItem>
-          <ToggleGroupItem value="60" className="px-3">
-            60
-          </ToggleGroupItem>
-        </ToggleGroup>,
+        <SegmentedControl
+          label="Frame rate"
+          options={[
+            { value: "30", label: "30" },
+            { value: "60", label: "60" },
+          ]}
+          value={String(prefs.fps)}
+          onValueChange={(v) => setPrefs({ fps: Number(v) as 30 | 60 })}
+        />,
       )}
       {row("Countdown", "3, 2, 1 before recording starts.", <Switch checked={prefs.countdown} onCheckedChange={(countdown) => setPrefs({ countdown })} />)}
       {row(
@@ -525,6 +529,20 @@ function Options() {
         </div>,
       )}
     </div>
+  );
+}
+
+/** What happens to the microphone: the same settings as Export, here where you record. */
+function VoiceCard() {
+  return (
+    <section className="space-y-3 rounded-2xl border bg-card p-5">
+      <div className="flex items-center gap-2">
+        <AudioLines className="size-4 text-primary" />
+        <h2 className="text-sm font-medium">Voice</h2>
+        <span className="ml-auto text-xs text-muted-foreground">Applied when you export. The recording keeps your microphone as it was.</span>
+      </div>
+      <VoicePicker />
+    </section>
   );
 }
 

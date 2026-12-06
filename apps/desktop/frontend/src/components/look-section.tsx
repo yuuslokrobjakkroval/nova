@@ -4,7 +4,7 @@
 import { Check, Sparkles } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
+import { Slider } from "@/components/arc/slider/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
@@ -87,15 +87,7 @@ function Swatch({ value, label }: { value: string; label: string }) {
 }
 
 function Field({ label, display, value, min, max, step, onChange }: { label: string; display: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-sm">
-        <Label>{label}</Label>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">{display}</span>
-      </div>
-      <Slider value={[value]} min={min} max={max} step={step} onValueChange={([v]) => onChange(v)} />
-    </div>
-  );
+  return <Slider label={label} value={value} min={min} max={max} step={step} format={() => display} onValueChange={onChange} />;
 }
 
 export function LookSection() {

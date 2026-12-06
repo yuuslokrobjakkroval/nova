@@ -1,11 +1,11 @@
-import { CheckCircle2, FolderOpen, LogOut, Monitor, Moon, RefreshCw, Server, Sun, XCircle } from "lucide-react";
+import { CheckCircle2, FolderOpen, LogOut, RefreshCw, Server, XCircle } from "lucide-react";
 import { useState } from "react";
 import { useTheme } from "@/lib/theme";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { PageHeader } from "@/components/bits";
 import { UpdatesCard } from "@/components/updates-card";
 import { isDesktop } from "@/lib/platform";
@@ -123,17 +123,16 @@ export function SystemPage() {
               <CardDescription>Dark suits screen-recording sessions; light is there if you prefer it.</CardDescription>
             </CardHeader>
             <CardContent>
-              <ToggleGroup type="single" variant="outline" spacing={0} value={theme} onValueChange={(v) => v && setTheme(v)}>
-                {[
-                  ["dark", "Dark", <Moon key="d" />],
-                  ["light", "Light", <Sun key="l" />],
-                  ["system", "Match Windows", <Monitor key="s" />],
-                ].map(([v, l, icon]) => (
-                  <ToggleGroupItem key={v as string} value={v as string} className="gap-1.5 px-3 data-[state=on]:bg-primary/12 data-[state=on]:text-primary">
-                    {icon} {l}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
+              <SegmentedControl
+                label="Theme"
+                options={[
+                  { value: "dark", label: "Dark" },
+                  { value: "light", label: "Light" },
+                  { value: "system", label: "Match Windows" },
+                ]}
+                value={theme}
+                onValueChange={setTheme}
+              />
             </CardContent>
           </Card>
         </div>

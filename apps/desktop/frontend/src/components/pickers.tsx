@@ -1,14 +1,10 @@
 // Small shared choosers: how the auto-zoom looks, and what happens to the voice.
 
-import { Box, Square, ZoomIn } from "lucide-react";
-
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SettingRow } from "@/components/bits";
 import { useStore, type Noise, type ZoomLook } from "@/lib/store";
-
-const ITEM = "flex-1 gap-1.5 text-xs data-[state=on]:bg-primary/12 data-[state=on]:text-primary";
 
 const ZOOM_HELP: Record<ZoomLook, string> = {
   off: "No zooming: the whole recording all the time.",
@@ -24,29 +20,19 @@ export function ZoomLookPicker({ onChange }: { onChange?: (v: ZoomLook) => void 
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <Label className="text-sm">Zoom</Label>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          spacing={0}
-          className="w-52"
+        <SegmentedControl
+          label="Zoom"
+          options={[
+            { value: "off", label: "Off" },
+            { value: "2d", label: "2D" },
+            { value: "3d", label: "3D" },
+          ]}
           value={look}
           onValueChange={(v) => {
-            if (!v) return;
             set({ zoom_look: v as ZoomLook });
             onChange?.(v as ZoomLook);
           }}
-        >
-          <ToggleGroupItem value="off" className={ITEM}>
-            <Square /> Off
-          </ToggleGroupItem>
-          <ToggleGroupItem value="2d" className={ITEM}>
-            <ZoomIn /> 2D
-          </ToggleGroupItem>
-          <ToggleGroupItem value="3d" className={ITEM}>
-            <Box /> 3D
-          </ToggleGroupItem>
-        </ToggleGroup>
+        />
       </div>
       <p className="text-xs text-muted-foreground">{ZOOM_HELP[look]}</p>
     </div>
@@ -68,25 +54,16 @@ export function VoicePicker() {
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <Label className="text-sm">Noise suppression</Label>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            className="w-52"
+          <SegmentedControl
+            label="Noise suppression"
+            options={[
+              { value: "off", label: "None" },
+              { value: "standard", label: "Standard" },
+              { value: "ai", label: "AI" },
+            ]}
             value={s.noise}
-            onValueChange={(v) => v && set({ noise: v as Noise, clean_audio: v !== "off" })}
-          >
-            <ToggleGroupItem value="off" className={ITEM}>
-              None
-            </ToggleGroupItem>
-            <ToggleGroupItem value="standard" className={ITEM}>
-              Standard
-            </ToggleGroupItem>
-            <ToggleGroupItem value="ai" className={ITEM}>
-              AI
-            </ToggleGroupItem>
-          </ToggleGroup>
+            onValueChange={(v) => set({ noise: v as Noise, clean_audio: v !== "off" })}
+          />
         </div>
         <p className="text-xs text-muted-foreground">{NOISE_HELP[s.noise]}</p>
       </div>

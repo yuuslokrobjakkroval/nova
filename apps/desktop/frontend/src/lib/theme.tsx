@@ -32,6 +32,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.remove("dark", "light");
     root.classList.add(resolvedTheme);
+    // Arc UI components read the theme from data-theme.
+    root.dataset.theme = resolvedTheme;
     root.style.colorScheme = resolvedTheme;
   }, [resolvedTheme]);
 
