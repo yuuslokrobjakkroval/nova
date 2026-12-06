@@ -3726,7 +3726,7 @@ dependencies = [
 
 [[package]]
 name = "scaler-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "cpal",
@@ -3740,7 +3740,7 @@ dependencies = [
 
 [[package]]
 name = "scaler-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3752,7 +3752,7 @@ dependencies = [
 
 [[package]]
 name = "scaler-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fast_image_resize",
  "rayon",
@@ -3763,7 +3763,7 @@ dependencies = [
 
 [[package]]
 name = "scaler-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "scaler-capture",
  "scaler-core",
@@ -3780,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "scaler-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
