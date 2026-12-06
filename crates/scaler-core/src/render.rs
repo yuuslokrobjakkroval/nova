@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::ffmpeg;
 pub use crate::style::Layout;
 use crate::style::{self, Style, ZoomLook};
+use crate::pointer::{self, CursorMark};
 use crate::zoom::{self, CameraRect, Perspective, Ring, Tilt};
 use rayon::prelude::*;
 
@@ -333,6 +334,8 @@ pub struct Compositor {
     tilt_full_w: Option<f64>,
     /// The click effect's colour as Y, U, V.
     click_yuv: (f64, f64, f64),
+    /// Drawn cursors by shape and size (sizes change smoothly while zooming).
+    sprites: std::collections::HashMap<(u8, u32), crate::pointer::Sprite>,
     /// A small private pool: using every core starves the ffmpeg decoder running
     /// alongside, and one preempted chunk stalls the whole frame (measured: 39 fps
     /// with 16 threads, 120+ fps with 4).
@@ -412,6 +415,7 @@ impl Compositor {
         };
         Ok(Compositor {
             click_yuv: look.click_color.yuv(),
+            sprites: std::collections::HashMap::new(),
             src: Dims { w: src_w as usize, h: src_h as usize },
             out: Dims { w: ow, h: oh },
             layout,
@@ -441,7 +445,7 @@ impl Compositor {
         self.out.frame_len()
     }
 
-    pub fn compose(&mut self, src: &[u8], cam: CameraRect, rings: &[Ring], out: &mut [u8]) -> Result<()> {
+    pub fn compose(&mut self, src: &[u8], cam: CameraRect, rings: &[Ring], cursor: Option<&CursorMark>, out: &mut [u8]) -> Result<()> {
         let (s, o) = (self.src, self.out);
         let (sy, sc) = src.split_at(s.y_len());
         let (su, sv) = sc.split_at(s.c_len());
@@ -496,6 +500,34 @@ impl Compositor {
             let cc = (clip.0 / 2.0, clip.1 / 2.0, clip.2 / 2.0, clip.3 / 2.0);
             draw_ring(ou, o.w / 2, o.h / 2, rc, 0.5, cc, cu, false);
             draw_ring(ov, o.w / 2, o.h / 2, rc, 0.5, cc, cv, false);
+        }
+
+        // The cursor goes on top, moved and sized with the lean like the rings.
+        if let Some(m) = cursor {
+            let (x, y, unit) = match lean {
+                Some((p, cx, cy)) => {
+                    let (x, y, k) = p.forward(m.x - cx, m.y - cy);
+                    (x + cx, y + cy, m.unit * k)
+                }
+                None => (m.x, m.y, m.unit),
+            };
+            // Sizes in steps of 2%: zooming reuses sprites instead of drawing new ones every frame.
+            let q = ((unit.max(0.3).ln() / 0.02).round() as i32 + 10_000) as u32;
+            if self.sprites.len() > 96 {
+                self.sprites.clear();
+            }
+            let sprite = match self.sprites.entry((m.shape.code(), q)) {
+                std::collections::hash_map::Entry::Occupied(e) => Some(e.into_mut()),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    pointer::sprite(m.shape, ((q as f64 - 10_000.0) * 0.02).exp()).map(|s| e.insert(s))
+                }
+            };
+            if let Some(s) = sprite {
+                let cc = (clip.0 / 2.0, clip.1 / 2.0, clip.2 / 2.0, clip.3 / 2.0);
+                s.draw(oy, o.w, o.h, x, y, 1.0, clip, true);
+                s.draw(ou, o.w / 2, o.h / 2, x, y, 2.0, cc, false);
+                s.draw(ov, o.w / 2, o.h / 2, x, y, 2.0, cc, false);
+            }
         }
         Ok(())
     }
@@ -557,6 +589,8 @@ pub struct RenderJob<'a> {
     pub cams: &'a [CameraRect],
     /// Click rings per output frame (may be shorter than `cams`, or empty).
     pub rings: &'a [Vec<Ring>],
+    /// The drawn cursor per output frame (empty when the recording has its own).
+    pub cursors: &'a [Option<CursorMark>],
     /// YouTube chapters (ffmetadata), added as input 2.
     pub chapters: Option<PathBuf>,
 }
@@ -693,7 +727,8 @@ pub fn render(job: &RenderJob, on_progress: &mut dyn FnMut(f64)) -> Result<()> {
         let Ok(mut out) = out_free_rx.recv() else { break };
         let t2 = Instant::now();
         let rings = job.rings.get(i).map(Vec::as_slice).unwrap_or(&[]);
-        if let Err(e) = comp.compose(&frame, cam, rings, &mut out) {
+        let cursor = job.cursors.get(i).and_then(Option::as_ref);
+        if let Err(e) = comp.compose(&frame, cam, rings, cursor, &mut out) {
             result = Err(e);
             break;
         }
@@ -818,7 +853,7 @@ mod tests {
             let t = std::time::Instant::now();
             for i in 0..n {
                 let x = if w >= sw as f64 { 0.0 } else { 100.0 + i as f64 * 1.37 };
-                c.compose(&src, CameraRect { x, y: 0.0, w, h: h.min(1440.0) }, &[], &mut out).unwrap();
+                c.compose(&src, CameraRect { x, y: 0.0, w, h: h.min(1440.0) }, &[], None, &mut out).unwrap();
             }
             let el = t.elapsed().as_secs_f64();
             println!("compose {label}: {:.2} ms/frame, {:.0} fps", el * 1000.0 / n as f64, n as f64 / el);
@@ -844,7 +879,7 @@ mod tests {
         let mut c = Compositor::new(sw as u32, sh as u32, layout, &Style::default()).unwrap();
         let mut out = vec![0u8; c.out_frame_len()];
         // Camera on the white right-hand side.
-        c.compose(&src, CameraRect { x: 400.0, y: 60.0, w: 200.0, h: 200.0 }, &[], &mut out).unwrap();
+        c.compose(&src, CameraRect { x: 400.0, y: 60.0, w: 200.0, h: 200.0 }, &[], None, &mut out).unwrap();
         let ow = OUT_W as usize;
         let centre = out[(layout.fg_y as usize + 540) * ow + 540];
         assert!(centre > 225, "fg centre {centre}");
@@ -861,7 +896,7 @@ mod tests {
         let l = Layout::new(1280, 720, 16.0 / 9.0, 0.1);
         let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
         let mut out = vec![0u8; c.out_frame_len()];
-        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[], &mut out).unwrap();
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[], None, &mut out).unwrap();
         let ow = 1280usize;
         let at = |x: u32, y: u32| out[y as usize * ow + x as usize];
         assert_eq!(at(5, 5), 16, "black backdrop");
@@ -879,7 +914,7 @@ mod tests {
         let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
         let mut out = vec![0u8; c.out_frame_len()];
         let ring = Ring { x: (l.fg_x + l.fg_w / 4) as f64, y: (l.fg_y + l.fg_h / 2) as f64, r: 30.0, alpha: 1.0, dot: false };
-        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[ring], &mut out).unwrap();
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[ring], None, &mut out).unwrap();
         let ow = 1280usize;
         // The ring brightens the black left half on its circle.
         let on_ring = out[ring.y as usize * ow + (ring.x + 30.0) as usize];
@@ -909,17 +944,17 @@ mod tests {
         let l = Layout::new(1280, 720, 16.0 / 9.0, 0.06);
         let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
         let mut flat = vec![0u8; c.out_frame_len()];
-        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], &mut flat).unwrap();
+        c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], None, &mut flat).unwrap();
         // Zoomed out: same as the flat look.
         let mut plain = Compositor::new(sw as u32, sh as u32, l, &Style { zoom: ZoomLook::Flat, ..look.clone() }).unwrap();
         let mut reference = vec![0u8; c.out_frame_len()];
-        plain.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], &mut reference).unwrap();
+        plain.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, &[], None, &mut reference).unwrap();
         assert_eq!(flat, reference);
 
         // Zoomed in on the top right: the left edge moves in (farther away), so the
         // backdrop shows where the flat recording's left edge was.
         let mut out = vec![0u8; c.out_frame_len()];
-        c.compose(&src, CameraRect { x: 640.0, y: 0.0, w: 640.0, h: 360.0 }, &[], &mut out).unwrap();
+        c.compose(&src, CameraRect { x: 640.0, y: 0.0, w: 640.0, h: 360.0 }, &[], None, &mut out).unwrap();
         let ow = 1280usize;
         let at = |p: &[u8], x: u32, y: u32| p[y as usize * ow + x as usize];
         let (lx, my) = (l.fg_x + 4, l.fg_y + l.fg_h / 2);

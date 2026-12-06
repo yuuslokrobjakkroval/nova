@@ -1,4 +1,5 @@
-// "Look" settings: what is behind the recording, padding, corners, shadow, click effects.
+// "Look" settings: what is behind the recording, padding, corners, shadow, click effects,
+// the drawn cursor.
 // The preview mirrors what the renderer (scaler-core render.rs) draws.
 
 import { Check, Sparkles } from "lucide-react";
@@ -10,7 +11,8 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
 import { CLICK_RGB, COLORS, GRADIENTS, backdropCss, backdropName } from "@/lib/look";
-import { useStore, type ClickColor, type ClickEffect } from "@/lib/store";
+import { useEditor } from "@/lib/editor";
+import { useStore, type ClickColor, type ClickEffect, type CursorSize } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /** A pretend screen recording: a dark app with a sidebar and some lines. */
@@ -58,6 +60,7 @@ function Frame({ ratio, width, aspect }: { ratio: string; width: string; aspect:
       >
         <FakeScreen />
         {s.click_rings && <ClickMark effect={s.click_effect} color={s.click_color} />}
+        {s.cursor_size !== "off" && <CursorMark size={s.cursor_size} />}
       </div>
     </div>
   );
@@ -73,6 +76,55 @@ function ClickMark({ effect, color }: { effect: ClickEffect; color: ClickColor }
       <span className={cn(at, "w-[9%] min-w-2 border")} style={{ borderColor: `rgba(${c},0.9)`, background: `rgba(${c},0.15)` }} />
       {effect === "ripple" && <span className={cn(at, "w-[14%] min-w-3 border")} style={{ borderColor: `rgba(${c},0.45)` }} />}
     </>
+  );
+}
+
+/** A small arrow at the click mark, sized like the chosen cursor. */
+function CursorMark({ size }: { size: CursorSize }) {
+  const w = { off: 0, normal: 4, large: 6, xl: 8 }[size];
+  return (
+    <svg viewBox="-1.2 -1.2 14 21.5" className="absolute top-[38%] left-[58%]" style={{ width: `${w}%`, minWidth: w * 1.5 }} aria-hidden>
+      <path d="M0 0 L0 16.5 L3.9 12.8 L6.4 18.6 L8.9 17.5 L6.4 11.8 L11.6 11.8 Z" fill="white" stroke="#111" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+const CURSOR_HELP: Record<CursorSize, string> = {
+  off: "No cursor in the video.",
+  normal: "A smooth cursor about the size you see on screen.",
+  large: "A bigger cursor, easier to follow on a phone.",
+  xl: "A very big cursor, for small screens and fast moves.",
+};
+
+/** Off / Normal / Large / XL, for recordings made with "Scaler draws the cursor". */
+function CursorPicker() {
+  const size = useStore((x) => x.settings.cursor_size);
+  const set = useStore((x) => x.setSettings);
+  // In the editor: whether the open recording's cursor can be changed at all.
+  const data = useEditor((e) => e.data);
+  const own = data != null && !data.cursor_drawn;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <Label className="text-sm">Cursor</Label>
+        <SegmentedControl
+          label="Cursor"
+          options={[
+            { value: "off", label: "Off" },
+            { value: "normal", label: "Normal" },
+            { value: "large", label: "Large" },
+            { value: "xl", label: "XL" },
+          ]}
+          value={size}
+          onValueChange={(v) => set({ cursor_size: v as CursorSize })}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {own
+          ? "This recording has its cursor in the picture, so it stays as recorded. Record with “Scaler draws the cursor” on to change it."
+          : `${CURSOR_HELP[size]} For recordings made with “Scaler draws the cursor” (Record page); others keep their own.`}
+      </p>
+    </div>
   );
 }
 
@@ -195,6 +247,7 @@ export function LookSection() {
       </div>
 
       <ClickEffectPicker />
+      <CursorPicker />
       <SettingRow htmlFor="opt-style-all" title="YouTube and Discord too" hint="Same look and auto-zoom there. Off: those exports are the plain recording, scaled.">
         <Switch id="opt-style-all" checked={s.style_all} onCheckedChange={(style_all) => set({ style_all })} />
       </SettingRow>

@@ -204,6 +204,11 @@ pub struct JobArgs {
     #[arg(long, default_value = "white", value_parser = ["white", "yellow", "teal", "pink"])]
     pub click_color: String,
 
+    /// The cursor drawn on recordings made without it in the picture (Scaler's recorder
+    /// with "Scaler draws the cursor"): off, normal, large or xl. Others keep their own.
+    #[arg(long, default_value = "normal", value_parser = ["off", "normal", "large", "xl"])]
+    pub cursor_size: String,
+
     /// Give YouTube and Discord exports the same look and auto-zoom (otherwise they are the plain recording, scaled).
     #[arg(long)]
     pub style_all: bool,
@@ -281,6 +286,12 @@ impl JobArgs {
                     "teal" => scaler_core::style::ClickColor::Teal,
                     "pink" => scaler_core::style::ClickColor::Pink,
                     _ => scaler_core::style::ClickColor::White,
+                },
+                cursor: match self.cursor_size.as_str() {
+                    "off" => scaler_core::style::CursorSize::Off,
+                    "large" => scaler_core::style::CursorSize::Large,
+                    "xl" => scaler_core::style::CursorSize::ExtraLarge,
+                    _ => scaler_core::style::CursorSize::Normal,
                 },
                 landscape: self.style_all,
                 zoom: match self.zoom_style.as_str() {

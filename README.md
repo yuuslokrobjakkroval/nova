@@ -41,6 +41,13 @@ the encoder's buffering (about 0.55 s with NVENC), so after each recording `scal
 where the log moves the cursor with where the picture changes, and shifts the log and the system sound by
 the lag it finds.
 
+With **Scaler draws the cursor** (on by default) the recorder leaves the cursor out of the picture and logs
+its shape too (arrow, text I-beam, hand, hidden). Exports then draw a smooth cursor from the log in the
+size chosen under Look (Off / Normal / Large / XL), through the zoom and the 3D lean; YouTube and Discord
+exports without the look go through the compositor for this as well. With no cursor in the picture, the
+lag is measured from clicks instead (where the app reacts to each click). OBS recordings and older ones
+keep the cursor they were recorded with.
+
 **Editor.** Edit (or "Edit" on a fresh take or a queued job) opens a recording with the export look and the
 camera applied, so you see the result before exporting, in 9:16 or 16:9. The timeline has a zoom lane (drag
 to move, drag the edges to resize, double-click or Z to add, Delete to remove), a cut lane (drag to cut a part
@@ -141,6 +148,7 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 | `--click-rings` | Mark each click (auto-zoom) |
 | `--click-effect ring\|ripple\|dot` | How a click looks: one ring, two rings in a row, or a soft dot (default `ring`) |
 | `--click-color white\|yellow\|teal\|pink` | The click effect's colour (default `white`) |
+| `--cursor-size off\|normal\|large\|xl` | The cursor drawn on recordings made without one in the picture (default `normal`) |
 | `--style-all` | Give YouTube and Discord the same look and auto-zoom; otherwise they are the plain recording, scaled |
 | `--zoom-style 3d` | How the auto-zoom looks: `2d` (default, straight in), `3d` (the recording leans a little toward where you click, in perspective, and lies flat again when zoomed out) or `off` (never zoom, the whole screen) |
 | `--noise ai` | Noise suppression on the voice: `standard` (default, FFmpeg filters), `ai` (DeepFilterNet3, built in, runs on the CPU: keyboard, fans, traffic, not only steady hiss) or `off` |
@@ -171,11 +179,11 @@ headphones there is no echo to find and nothing is done. DeepFilterNet3 comes fr
 
 ### Privacy of the cursor log
 
-`scaler track` stores cursor positions, clicks, and the *time* of each key press. It never records which key was pressed.
+`scaler track` and the recorder store cursor positions, clicks, the cursor's shape (arrow, text, hand or hidden), and the *time* of each key press. They never record which key was pressed.
 
 ## How auto-zoom renders
 
-FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click effects (ring, ripple or dot, in a chosen colour) → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
+FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click effects (ring, ripple or dot, in a chosen colour) and, for recordings made without the cursor, the cursor → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
 Every TikTok export goes through this compositor (also `fit` and `crop`), which is ~3× faster than the equivalent FFmpeg filter graph; YouTube and Discord do with `--style-all`.
 
 The zoom rules and gradients come from Iitz (MIT, same author). A zoom starts at the click and is in 0.45 s
@@ -218,7 +226,8 @@ crates/
     captions.rs    whisper-cli, word grouping, SRT / styled ASS
     cursor.rs      cursor log format (shared with the tracker)
     zoom.rs        clicks -> zoom segments, eased camera path, click rings
-    sync.rs        measures how far a video lags its cursor log
+    sync.rs        measures how far a video lags its cursor log (from moves, or clicks)
+    pointer.rs     the drawn cursor: arrow, text I-beam and hand sprites
     edit.rs        editor zooms and cuts, saved as <name>.scaler.json
     style.rs       backgrounds, padding, corners, shadow, layout
     render.rs      decode -> composite -> encode frame pipeline

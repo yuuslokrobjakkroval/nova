@@ -20,6 +20,7 @@ pub mod filters;
 pub mod job;
 pub mod parts;
 pub mod pipeline;
+pub mod pointer;
 pub mod preset;
 pub mod probe;
 pub mod queue;

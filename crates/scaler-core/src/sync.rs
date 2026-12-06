@@ -2,6 +2,10 @@
 //! log says the cursor moved, the picture changes a little later. The built-in recorder
 //! knows the video's start only from ffmpeg's progress reports, which come after the
 //! encoder's buffering (about half a second with NVENC), so it measures and corrects.
+//!
+//! Recordings made without the cursor in the picture are measured from clicks instead:
+//! where the log says a click happened, the app usually reacts right there (a button
+//! press, focus, a menu opening).
 
 use std::io::Read;
 use std::path::Path;
@@ -20,6 +24,11 @@ const LAG_MAX: i64 = 45;
 /// Half-size of the square looked at around the cursor, in `W`×`H` pixels.
 const BOX: usize = 6;
 const LISTEN_S: f64 = 45.0;
+/// Clicks are rarer than moves: listen longer.
+const CLICK_LISTEN_S: f64 = 120.0;
+/// Half-size of the square looked at around a click (apps react in a wider area).
+const CLICK_BOX: usize = 14;
+const MIN_CLICKS: usize = 3;
 
 /// Seconds the video is behind `log` (positive: an event shows up that much later in the
 /// video than the log says). `None` when the cursor barely moved or the answer is unclear.
@@ -27,9 +36,31 @@ pub fn video_lag(video: &Path, log: &CursorLog) -> Result<Option<f64>> {
     if log.moves.len() < 10 {
         return Ok(None);
     }
+    let mut scorer = Scorer::new(log);
+    scan(video, LISTEN_S, &mut |j, cur, prev| scorer.add_frame(j, cur, prev))?;
+    Ok(scorer.result())
+}
+
+/// Like `video_lag`, from where the picture changes at the logged clicks: for recordings
+/// without the cursor in the picture. `None` with too few clicks or no clear answer.
+pub fn click_lag(video: &Path, log: &CursorLog) -> Result<Option<f64>> {
+    let mut scorer = ClickScorer::new(log);
+    if scorer.clicks.len() < MIN_CLICKS {
+        return Ok(None);
+    }
+    scan(video, CLICK_LISTEN_S, &mut |j, cur, prev| scorer.add_frame(j, cur, prev))?;
+    Ok(scorer.result())
+}
+
+/// Called with each frame's index, the frame and the one before.
+type OnFrame<'a> = dyn FnMut(usize, &[u8], &[u8]) + 'a;
+
+/// Decodes the first `secs` of `video` small and grey, calling `f(j, frame, previous)` for
+/// every frame after the first.
+fn scan(video: &Path, secs: f64, f: &mut OnFrame) -> Result<()> {
     let args: Vec<String> = vec![
         "-hide_banner".into(), "-v".into(), "error".into(), "-hwaccel".into(), "auto".into(),
-        "-t".into(), format!("{LISTEN_S}"), "-i".into(), ffmpeg::path_arg(video)?,
+        "-t".into(), format!("{secs}"), "-i".into(), ffmpeg::path_arg(video)?,
         "-vf".into(), format!("fps={FPS},scale={W}:{H},format=gray"), "-f".into(), "rawvideo".into(), "pipe:1".into(),
     ];
     let mut child = ffmpeg::command("ffmpeg", &args, None)
@@ -38,20 +69,57 @@ pub fn video_lag(video: &Path, log: &CursorLog) -> Result<Option<f64>> {
         .spawn()
         .map_err(|source| Error::Spawn { tool: "ffmpeg", source })?;
     let mut out = child.stdout.take().expect("piped");
-
-    let mut scorer = Scorer::new(log);
     let mut prev = vec![0u8; W * H];
     let mut frame = vec![0u8; W * H];
     let mut j = 0usize;
     while out.read_exact(&mut frame).is_ok() {
         if j > 0 {
-            scorer.add_frame(j, &frame, &prev);
+            f(j, &frame, &prev);
         }
         std::mem::swap(&mut prev, &mut frame);
         j += 1;
     }
     let _ = child.wait();
-    Ok(scorer.result())
+    Ok(())
+}
+
+/// Scores each lag by the change around each click, in the frame of the click and the next.
+struct ClickScorer {
+    /// (frame index on the log's clock at `FPS`, x, y in `W`x`H` pixels).
+    clicks: Vec<(i64, f64, f64)>,
+    sums: Vec<f64>,
+}
+
+impl ClickScorer {
+    fn new(log: &CursorLog) -> Self {
+        let clicks = log
+            .clicks
+            .iter()
+            .filter(|c| (c.0 as f64 / 1000.0) < CLICK_LISTEN_S - LAG_MAX as f64 / FPS)
+            .map(|c| {
+                let (x, y) = log.normalise(c.1, c.2);
+                ((c.0 as f64 / 1000.0 * FPS).ceil() as i64, x * W as f64, y * H as f64)
+            })
+            .collect();
+        ClickScorer { clicks, sums: vec![0.0; (LAG_MAX - LAG_MIN + 1) as usize] }
+    }
+
+    fn add_frame(&mut self, j: usize, cur: &[u8], prev: &[u8]) {
+        for (k, lag) in (LAG_MIN..=LAG_MAX).enumerate() {
+            let i = j as i64 - lag;
+            for &(ci, x, y) in &self.clicks {
+                if i == ci || i == ci + 1 {
+                    self.sums[k] += box_change_r(cur, prev, x, y, CLICK_BOX);
+                }
+            }
+        }
+    }
+
+    fn result(&self) -> Option<f64> {
+        let n = self.clicks.len() as f64;
+        let scores: Vec<f64> = self.sums.iter().map(|s| s / n).collect();
+        peak(&scores)
+    }
 }
 
 /// Scores each lag as frames arrive, keeping only the previous frame.
@@ -98,31 +166,40 @@ impl<'a> Scorer<'a> {
             return None;
         }
         let scores: Vec<f64> = self.sums.iter().map(|&(s, n)| if n > 0 { s / n as f64 } else { 0.0 }).collect();
-        let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
-        let mut sorted = scores.clone();
-        sorted.sort_by(f64::total_cmp);
-        let median = sorted[sorted.len() / 2];
-        // A clear peak, or nothing (measured: 6.1 at the right lag against 0.5 elsewhere).
-        if top < 1.0 || top < median * 2.5 {
-            return None;
-        }
-        // Between frames: fit a parabola through the peak and its neighbours.
-        let frac = if best > 0 && best + 1 < scores.len() {
-            let (a, b, c) = (scores[best - 1], top, scores[best + 1]);
-            let d = a - 2.0 * b + c;
-            if d.abs() > 1e-9 { (0.5 * (a - c) / d).clamp(-0.5, 0.5) } else { 0.0 }
-        } else {
-            0.0
-        };
-        Some((LAG_MIN as f64 + best as f64 + frac) / FPS)
+        peak(&scores)
     }
+}
+
+/// The lag (seconds) at a clear peak of `scores` (one per lag from `LAG_MIN`), between frames.
+fn peak(scores: &[f64]) -> Option<f64> {
+    let (best, &top) = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+    let mut sorted = scores.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    // A clear peak, or nothing (measured: 6.1 at the right lag against 0.5 elsewhere).
+    if top < 1.0 || top < median * 2.5 {
+        return None;
+    }
+    // Between frames: fit a parabola through the peak and its neighbours.
+    let frac = if best > 0 && best + 1 < scores.len() {
+        let (a, b, c) = (scores[best - 1], top, scores[best + 1]);
+        let d = a - 2.0 * b + c;
+        if d.abs() > 1e-9 { (0.5 * (a - c) / d).clamp(-0.5, 0.5) } else { 0.0 }
+    } else {
+        0.0
+    };
+    Some((LAG_MIN as f64 + best as f64 + frac) / FPS)
 }
 
 /// Mean brightness change in the square around (x, y).
 fn box_change(cur: &[u8], prev: &[u8], x: f64, y: f64) -> f64 {
+    box_change_r(cur, prev, x, y, BOX)
+}
+
+fn box_change_r(cur: &[u8], prev: &[u8], x: f64, y: f64, r: usize) -> f64 {
     let (cx, cy) = (x as usize, y as usize);
-    let (x0, x1) = (cx.saturating_sub(BOX), (cx + BOX + 1).min(W));
-    let (y0, y1) = (cy.saturating_sub(BOX), (cy + BOX + 1).min(H));
+    let (x0, x1) = (cx.saturating_sub(r), (cx + r + 1).min(W));
+    let (y0, y1) = (cy.saturating_sub(r), (cy + r + 1).min(H));
     let mut s = 0u32;
     let mut n = 0u32;
     for yy in y0..y1 {
@@ -183,6 +260,44 @@ mod tests {
         let log = CursorLog::load(&CursorLog::sidecar_path(&v)).unwrap();
         let t = std::time::Instant::now();
         println!("lag: {:?} in {:.1} s", video_lag(&v, &log).unwrap(), t.elapsed().as_secs_f64());
+    }
+
+    /// A synthetic video with no cursor: each click lights up a button where it happened,
+    /// `lag` seconds later in the video; the picture also flickers elsewhere.
+    #[test]
+    fn finds_a_known_lag_from_clicks() {
+        let mut log = CursorLog::new(Rect { left: 0, top: 0, width: W as u32, height: H as u32 });
+        let clicks: Vec<(u64, i32, i32)> = (0..6).map(|k| (1000 + k * 1700, 80 + 90 * k as i32, 60 + 45 * k as i32)).collect();
+        log.clicks = clicks.clone();
+        let lag_s = 0.4;
+        let draw = |j: usize| {
+            let t = j as f64 / FPS - lag_s;
+            let mut f = vec![40u8; W * H];
+            // Noise: a band that changes every frame, far from the clicks.
+            for x in 0..W {
+                f[(H - 3) * W + x] = (j * 37 % 200) as u8;
+            }
+            for &(ms, x, y) in &clicks {
+                if t >= ms as f64 / 1000.0 {
+                    let (x, y) = (x as usize, y as usize);
+                    for yy in y - 6..y + 6 {
+                        for xx in x - 10..x + 10 {
+                            f[yy * W + xx] = 200;
+                        }
+                    }
+                }
+            }
+            f
+        };
+        let mut scorer = ClickScorer::new(&log);
+        let mut prev = draw(0);
+        for j in 1..(12 * FPS as usize) {
+            let cur = draw(j);
+            scorer.add_frame(j, &cur, &prev);
+            prev = cur;
+        }
+        let got = scorer.result().unwrap();
+        assert!((got - lag_s).abs() < 0.05, "{got}");
     }
 
     #[test]

@@ -32,11 +32,61 @@ pub struct CursorLog {
     pub clicks: Vec<(u64, i32, i32)>,
     /// Times (ms) at which any key went down.
     pub keys: Vec<u64>,
+    /// The recording was made without the cursor in the picture: exports draw it from
+    /// this log (Scaler's recorder only; OBS recordings have the cursor in the picture).
+    #[serde(default)]
+    pub drawn: bool,
+    /// `[ms, shape]` whenever the cursor's shape changes (`Shape` as a number).
+    #[serde(default)]
+    pub shapes: Vec<(u64, u8)>,
+}
+
+/// The cursor's shape, as far as Scaler draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shape {
+    /// The arrow (also stands in for every shape Scaler does not draw).
+    #[default]
+    Arrow,
+    /// The text I-beam.
+    Text,
+    /// The pointing hand over links.
+    Hand,
+    /// No cursor showing (some apps hide it while you type or watch).
+    Hidden,
+}
+
+impl Shape {
+    pub fn code(self) -> u8 {
+        match self {
+            Shape::Arrow => 0,
+            Shape::Text => 1,
+            Shape::Hand => 2,
+            Shape::Hidden => 3,
+        }
+    }
+
+    pub fn from_code(c: u8) -> Shape {
+        match c {
+            1 => Shape::Text,
+            2 => Shape::Hand,
+            3 => Shape::Hidden,
+            _ => Shape::Arrow,
+        }
+    }
 }
 
 impl CursorLog {
     pub fn new(monitor: Rect) -> Self {
-        CursorLog { version: FORMAT_VERSION, monitor, recording: None, moves: Vec::new(), clicks: Vec::new(), keys: Vec::new() }
+        CursorLog {
+            version: FORMAT_VERSION,
+            monitor,
+            recording: None,
+            moves: Vec::new(),
+            clicks: Vec::new(),
+            keys: Vec::new(),
+            drawn: false,
+            shapes: Vec::new(),
+        }
     }
 
     /// `<dir>/<stem>.cursor.json`: also matches OBS's automatic remux to .mp4.
@@ -97,6 +147,13 @@ impl CursorLog {
         ))
     }
 
+    /// The cursor's shape at `t` seconds (the arrow before the first change).
+    pub fn shape(&self, t: f64) -> Shape {
+        let ms = t * 1000.0;
+        let i = self.shapes.partition_point(|s| (s.0 as f64) <= ms);
+        if i == 0 { Shape::Arrow } else { Shape::from_code(self.shapes[i - 1].1) }
+    }
+
     /// Seconds at which the user clicked or typed, sorted.
     pub fn activity_times(&self) -> Vec<f64> {
         let mut t: Vec<f64> = self.clicks.iter().map(|c| c.0 as f64 / 1000.0).chain(self.keys.iter().map(|&k| k as f64 / 1000.0)).collect();
@@ -130,6 +187,20 @@ mod tests {
         l.clicks = vec![(500, -960, 540)];
         l.keys = vec![200];
         l
+    }
+
+    #[test]
+    fn shapes_and_old_logs() {
+        let mut l = log();
+        assert_eq!(l.shape(0.3), Shape::Arrow);
+        l.shapes = vec![(100, 1), (400, 2), (900, 3)];
+        assert_eq!(l.shape(0.05), Shape::Arrow);
+        assert_eq!(l.shape(0.2), Shape::Text);
+        assert_eq!(l.shape(0.4), Shape::Hand);
+        assert_eq!(l.shape(5.0), Shape::Hidden);
+        // A log from before these fields: the cursor is in the picture.
+        let old: CursorLog = serde_json::from_str(r#"{"version":1,"monitor":{"left":0,"top":0,"width":10,"height":10},"moves":[],"clicks":[],"keys":[]}"#).unwrap();
+        assert!(!old.drawn && old.shapes.is_empty());
     }
 
     #[test]

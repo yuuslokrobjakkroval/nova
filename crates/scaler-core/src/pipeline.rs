@@ -21,7 +21,8 @@ use crate::preset::{self, Platform, Reframe};
 use crate::probe::{self, MediaInfo};
 use crate::render::{self, Layout, RenderJob};
 use crate::edit::Edit;
-use crate::style::{Style, ZoomLook};
+use crate::pointer::{self, CursorMark};
+use crate::style::{CursorSize, Style, ZoomLook};
 use crate::voice;
 use crate::zoom::{self, CameraRect, ZoomSettings};
 
@@ -304,7 +305,12 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         on_event(Event::Info("microphone and system sound are on tracks of their own: cleaning only the microphone".into()));
     }
 
-    let cursor = if opts.reframe == Reframe::Auto { Some(load_cursor(&input, opts, &info, on_event)?) } else { None };
+    let cursor = if opts.reframe == Reframe::Auto {
+        Some(load_cursor(&input, opts, &info, on_event)?)
+    } else {
+        // Fit and crop need no log, unless the recording's cursor is drawn from it.
+        opts.cursor_log.clone().or_else(|| CursorLog::find_for(&input)).and_then(|p| CursorLog::load(&p).ok()).filter(|l| l.drawn)
+    };
 
     let encoder = if opts.force_cpu {
         Encoder::X264
@@ -714,6 +720,7 @@ fn render_job<'a>(
     (layout, plan): (Layout, filters::VideoPlan),
     cams: &'a [CameraRect],
     rings: &'a [Vec<zoom::Ring>],
+    cursors: &'a [Option<CursorMark>],
     subs: Option<&str>,
 ) -> Result<RenderJob<'a>> {
     let info = &prep.info;
@@ -767,15 +774,32 @@ fn render_job<'a>(
         style: &opts.style,
         cams,
         rings,
+        cursors,
         chapters,
     })
 }
 
 /// Vertical exports always go through the Rust compositor (fit and crop are just a fixed
 /// camera): several times faster than the equivalent ffmpeg graph, whose scaler runs
-/// single-threaded. YouTube and Discord do when the look applies to them too.
-fn uses_render(platform: Platform, opts: &Options) -> bool {
-    platform == Platform::TikTok || opts.style.landscape
+/// single-threaded. YouTube and Discord do when the look applies to them too, or when
+/// the recording has no cursor in its picture and one is drawn.
+fn uses_render(platform: Platform, opts: &Options, prep: &Prepared) -> bool {
+    platform == Platform::TikTok || opts.style.landscape || draws_cursor(opts, prep)
+}
+
+/// The recording was made without its cursor, and the look draws one.
+fn draws_cursor(opts: &Options, prep: &Prepared) -> bool {
+    opts.style.cursor != CursorSize::Off && prep.cursor.as_ref().is_some_and(|l| l.drawn)
+}
+
+/// The options the compositor renders `platform` with: YouTube and Discord without the
+/// look (here only to draw the cursor) are the plain recording.
+fn render_options(platform: Platform, opts: &Options) -> std::borrow::Cow<'_, Options> {
+    if platform == Platform::TikTok || opts.style.landscape {
+        return std::borrow::Cow::Borrowed(opts);
+    }
+    let style = Style { padding: 0.0, corners: 0.0, shadow: 0.0, click_rings: false, zoom: ZoomLook::Off, ..opts.style.clone() };
+    std::borrow::Cow::Owned(Options { style, ..opts.clone() })
 }
 
 /// A fixed camera for fit and crop.
@@ -814,7 +838,11 @@ fn subtitle_filter(platform: Platform, opts: &Options, prep: &Prepared, w: u32, 
         return Ok(None);
     }
     let fg_h = if h > w {
-        Some(if uses_render(platform, opts) { render_frame(platform, opts, prep)?.0.fg_h } else { filters::vertical_fg_height(&prep.info, opts.reframe) })
+        Some(if uses_render(platform, opts, prep) {
+            render_frame(platform, &render_options(platform, opts), prep)?.0.fg_h
+        } else {
+            filters::vertical_fg_height(&prep.info, opts.reframe)
+        })
     } else {
         None
     };
@@ -824,36 +852,49 @@ fn subtitle_filter(platform: Platform, opts: &Options, prep: &Prepared, w: u32, 
     Ok(Some(format!("subtitles=f={name}")))
 }
 
-/// The camera for every output frame (one rect when it never moves), and the click rings.
-fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Layout) -> (Vec<CameraRect>, Vec<Vec<zoom::Ring>>) {
+/// Per output frame: the camera (one rect when it never moves), the click rings and the drawn cursor.
+type CameraPath = (Vec<CameraRect>, Vec<Vec<zoom::Ring>>, Vec<Option<CursorMark>>);
+
+/// The camera for every output frame, the click rings, and the cursor when it is drawn.
+fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Layout) -> CameraPath {
     let info = &prep.info;
     let (sw, sh) = ((info.width & !1) as f64, (info.height & !1) as f64);
+    let fps = filters::out_fps(info);
+    let frames = (prep.output_duration() * fps).ceil() as usize + 2;
+    let to_source = |t: f64| prep.cuts.to_source(t);
+    let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);
+    let cursors = |cams: &[CameraRect]| -> Vec<Option<CursorMark>> {
+        match (prep.cursor.as_ref(), pointer::unit_for(opts.style.cursor, sh)) {
+            (Some(log), Some(unit)) if draws_cursor(opts, prep) => zoom::cursor_path(log, cams, frames, sw, sh, fg, fps, &to_source, opts.zoom.offset_s, unit),
+            _ => Vec::new(),
+        }
+    };
     if opts.reframe != Reframe::Auto {
         // The renderer reuses the last rect. YouTube and Discord show the whole recording.
         let cam = if platform == Platform::TikTok { fixed_camera(opts.reframe, sw, sh) } else { CameraRect { x: 0.0, y: 0.0, w: sw, h: sh } };
-        return (vec![cam], Vec::new());
+        let marks = cursors(&[cam]);
+        return (vec![cam], Vec::new(), marks);
     }
-    let fps = filters::out_fps(info);
-    let frames = (prep.output_duration() * fps).ceil() as usize + 2;
     let log = prep.cursor.as_ref().expect("auto reframe always loads a cursor log");
-    let to_source = |t: f64| prep.cuts.to_source(t);
     let segs = if opts.style.zoom == ZoomLook::Off { Vec::new() } else { opts.edit.segments().unwrap_or_else(|| zoom::plan(log, &opts.zoom)) };
     let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &segs, &opts.zoom);
     let rings = if opts.style.click_rings {
-        let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);
         zoom::click_rings(log, &cams, sw, sh, fg, fps, &to_source, opts.zoom.offset_s, opts.style.click_effect)
     } else {
         Vec::new()
     };
-    (cams, rings)
+    let marks = cursors(&cams);
+    (cams, rings, marks)
 }
 
 /// What `encode` would run, for `--dry-run`.
 pub fn describe(output: &Path, platform: Platform, opts: &Options, prep: &Prepared) -> Result<String> {
-    if uses_render(platform, opts) {
+    if uses_render(platform, opts, prep) {
+        let ro = render_options(platform, opts);
+        let opts = &*ro;
         let frame = render_frame(platform, opts, prep)?;
-        let (cams, rings) = camera_path(platform, opts, prep, &frame.0);
-        let job = render_job(output, platform, opts, prep, frame, &cams, &rings, None)?;
+        let (cams, rings, marks) = camera_path(platform, opts, prep, &frame.0);
+        let job = render_job(output, platform, opts, prep, frame, &cams, &rings, &marks, None)?;
         Ok(format!(
             "Rust compositor render ({:?}, {:?}, first camera {:?})\ndecode graph: {}\nencode graph: {}\naudio graph: {}\nencoder: ffmpeg {}",
             opts.reframe,
@@ -883,11 +924,14 @@ pub fn encode(output: &Path, platform: Platform, opts: &Options, prep: &Prepared
     }
 
     on_event(Event::StageStarted(stage));
-    if uses_render(platform, opts) {
+    if uses_render(platform, opts, prep) {
+        let subs_opts = opts;
+        let ro = render_options(platform, opts);
+        let opts = &*ro;
         let frame = render_frame(platform, opts, prep)?;
-        let subs = subtitle_filter(platform, opts, prep, frame.0.out_w, frame.0.out_h)?;
-        let (cams, rings) = camera_path(platform, opts, prep, &frame.0);
-        let job = render_job(&output, platform, opts, prep, frame, &cams, &rings, subs.as_deref())?;
+        let subs = subtitle_filter(platform, subs_opts, prep, frame.0.out_w, frame.0.out_h)?;
+        let (cams, rings, marks) = camera_path(platform, opts, prep, &frame.0);
+        let job = render_job(&output, platform, opts, prep, frame, &cams, &rings, &marks, subs.as_deref())?;
         render::render(&job, &mut |f| on_event(Event::Progress(f)))?;
     } else {
         // Size first (no subtitles), so the captions can be laid out for it.

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use scaler_core::cursor::{CursorLog, Rect};
+use scaler_core::cursor::{CursorLog, Rect, Shape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sample {
@@ -13,6 +13,7 @@ pub struct Sample {
     pub buttons: u8,
     /// A key went down since the previous sample (which key is never recorded).
     pub key_pressed: bool,
+    pub shape: Shape,
 }
 
 pub struct Recorder {
@@ -22,6 +23,7 @@ pub struct Recorder {
     paused_total: Duration,
     last_pos: Option<(i32, i32)>,
     last_buttons: u8,
+    last_shape: Option<Shape>,
 }
 
 impl Recorder {
@@ -33,6 +35,7 @@ impl Recorder {
             paused_total: Duration::ZERO,
             last_pos: None,
             last_buttons: 0,
+            last_shape: None,
         }
     }
 
@@ -71,6 +74,10 @@ impl Recorder {
         if s.key_pressed && self.log.keys.last() != Some(&t) {
             self.log.keys.push(t);
         }
+        if self.last_shape != Some(s.shape) {
+            self.log.shapes.push((t, s.shape.code()));
+            self.last_shape = Some(s.shape);
+        }
     }
 
     pub fn elapsed(&self, now: Instant) -> Duration {
@@ -81,8 +88,10 @@ impl Recorder {
         self.log.clicks.len()
     }
 
-    pub fn finish(mut self, recording: Option<String>) -> CursorLog {
+    /// `drawn`: the video has no cursor in its picture (exports draw it from this log).
+    pub fn finish(mut self, recording: Option<String>, drawn: bool) -> CursorLog {
         self.log.recording = recording;
+        self.log.drawn = drawn;
         self.log
     }
 }
@@ -99,18 +108,21 @@ mod tests {
 
         r.sample(Sample { x: 10, y: 10, ..Default::default() }, at(0));
         r.sample(Sample { x: 10, y: 10, ..Default::default() }, at(16)); // no move
-        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: false }, at(100));
-        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: true }, at(200)); // held, not a new click
+        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: false, shape: Shape::Hand }, at(100));
+        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: true, shape: Shape::Hand }, at(200)); // held, not a new click
 
         r.pause(at(1000));
-        r.sample(Sample { x: 99, y: 99, buttons: 0, key_pressed: true }, at(2000)); // ignored
+        r.sample(Sample { x: 99, y: 99, buttons: 0, key_pressed: true, shape: Shape::Text }, at(2000)); // ignored
         r.resume(at(3000));
-        r.sample(Sample { x: 30, y: 30, buttons: 2, key_pressed: false }, at(3500));
+        r.sample(Sample { x: 30, y: 30, buttons: 2, key_pressed: false, shape: Shape::Text }, at(3500));
 
-        let log = r.finish(Some("rec.mkv".into()));
+        let log = r.finish(Some("rec.mkv".into()), true);
         assert_eq!(log.moves, vec![(0, 10, 10), (100, 20, 10), (1500, 30, 30)]);
         assert_eq!(log.clicks, vec![(100, 20, 10), (1500, 30, 30)]);
         assert_eq!(log.keys, vec![200]);
         assert_eq!(log.recording.as_deref(), Some("rec.mkv"));
+        // Shape changes only, on the same clock.
+        assert_eq!(log.shapes, vec![(0, 0), (100, 2), (1500, 1)]);
+        assert!(log.drawn);
     }
 }

@@ -56,6 +56,8 @@ export interface RecPrefs {
   countdown: boolean;
   minimize: boolean;
   autoQueue: boolean;
+  /** Leave the cursor out of the video; exports and the editor draw it (Look: Cursor). */
+  drawCursor: boolean;
 }
 
 const DEFAULT_PREFS: RecPrefs = {
@@ -71,6 +73,7 @@ const DEFAULT_PREFS: RecPrefs = {
   countdown: true,
   minimize: true,
   autoQueue: false,
+  drawCursor: true,
 };
 
 const PREFS_KEY = "scaler.rec";
@@ -216,7 +219,7 @@ async function begin(src: Source) {
   useRec.setState({ phase: "starting", elapsed: 0, bytes: 0 });
   try {
     const path = await rec.start(
-      { source: src, microphone: p.microphone, camera: p.camera, system_audio: p.systemAudio, fps: p.fps, folder },
+      { source: src, microphone: p.microphone, camera: p.camera, system_audio: p.systemAudio, fps: p.fps, folder, draw_cursor: p.drawCursor },
       p.minimize,
     );
     useRec.setState({ phase: "recording", path });

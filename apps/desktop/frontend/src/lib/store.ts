@@ -18,6 +18,8 @@ export type Noise = "off" | "standard" | "ai";
 /** How a click is shown (style.rs ClickEffect), and its colour (ClickColor). */
 export type ClickEffect = "ring" | "ripple" | "dot";
 export type ClickColor = "white" | "yellow" | "teal" | "pink";
+/** The cursor Scaler draws on recordings made without one (style.rs CursorSize). */
+export type CursorSize = "off" | "normal" | "large" | "xl";
 
 export interface Settings {
   presets: Platform[];
@@ -52,6 +54,7 @@ export interface Settings {
   click_rings: boolean;
   click_effect: ClickEffect;
   click_color: ClickColor;
+  cursor_size: CursorSize;
   style_all: boolean;
   zoom_look: ZoomLook;
 }
@@ -88,6 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   click_rings: true,
   click_effect: "ring",
   click_color: "white",
+  cursor_size: "normal",
   style_all: true,
   zoom_look: "2d",
 };
@@ -265,6 +269,7 @@ export const useStore = create<Store>((set, get) => ({
         click_rings: s.click_rings,
         click_effect: s.click_effect,
         click_color: s.click_color,
+        cursor: s.cursor_size,
         landscape: s.style_all,
         zoom: s.zoom_look,
       },

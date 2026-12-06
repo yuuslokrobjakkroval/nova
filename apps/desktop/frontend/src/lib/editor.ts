@@ -43,6 +43,10 @@ export interface EditorData {
   playable: boolean;
   has_cursor: boolean;
   clicks: [number, number, number][];
+  /** No cursor in the picture: the preview draws it from these (Scaler's recorder). */
+  cursor_drawn: boolean;
+  moves: [number, number, number][];
+  shapes: [number, number][];
   auto_zooms: ZoomEdit[];
   saved: Edit | null;
 }

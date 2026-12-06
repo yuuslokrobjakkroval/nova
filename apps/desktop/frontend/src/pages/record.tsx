@@ -496,6 +496,11 @@ function Options() {
           onValueChange={(v) => setPrefs({ fps: Number(v) as 30 | 60 })}
         />,
       )}
+      {row(
+        "Scaler draws the cursor",
+        "Records without the cursor, then draws a smooth one in the size you pick in Look (or none). The saved file itself has no cursor.",
+        <Switch checked={prefs.drawCursor} onCheckedChange={(drawCursor) => setPrefs({ drawCursor })} />,
+      )}
       {row("Countdown", "3, 2, 1 before recording starts.", <Switch checked={prefs.countdown} onCheckedChange={(countdown) => setPrefs({ countdown })} />)}
       {row(
         "Hide Scaler while recording",

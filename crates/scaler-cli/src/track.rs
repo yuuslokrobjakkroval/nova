@@ -76,7 +76,7 @@ fn manual(monitor: Monitor, out: &Path) -> Result<()> {
         }
         std::thread::sleep(TICK);
     }
-    let log = rec.finish(None);
+    let log = rec.finish(None, false);
     log.save(out)?;
     println!("Saved {} ({} clicks). Pass it with --cursor; fix sync with --cursor-offset.", out.display(), log.clicks.len());
     Ok(())

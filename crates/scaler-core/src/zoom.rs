@@ -19,6 +19,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cursor::CursorLog;
+use crate::cursor::Shape;
+use crate::pointer::CursorMark;
 use crate::style::ClickEffect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -514,6 +516,45 @@ pub fn click_rings(
     out
 }
 
+/// The drawn cursor on every output frame (`frames` of them): where the log puts it,
+/// seen through that frame's camera (the last one in `cams` when it is shorter), at
+/// `unit_src` source pixels per unit. `None` where the cursor is hidden or off the view.
+#[allow(clippy::too_many_arguments)]
+pub fn cursor_path(
+    log: &CursorLog,
+    cams: &[CameraRect],
+    frames: usize,
+    src_w: f64,
+    src_h: f64,
+    fg: (f64, f64, f64, f64),
+    fps: f64,
+    to_source: &dyn Fn(f64) -> f64,
+    offset_s: f64,
+    unit_src: f64,
+) -> Vec<Option<CursorMark>> {
+    if cams.is_empty() || log.moves.is_empty() {
+        return vec![None; frames];
+    }
+    (0..frames)
+        .map(|i| {
+            let cam = cams[i.min(cams.len() - 1)];
+            // Log times are ahead of the video by `offset_s` (as for clicks).
+            let t = to_source(i as f64 / fps) + offset_s;
+            let shape = log.shape(t);
+            if shape == Shape::Hidden {
+                return None;
+            }
+            let (nx, ny) = log.position(t)?;
+            let k = fg.2 / cam.w;
+            let (x, y) = (fg.0 + (nx * src_w - cam.x) * k, fg.1 + (ny * src_h - cam.y) * k);
+            if x < fg.0 || y < fg.1 || x > fg.0 + fg.2 || y > fg.1 + fg.3 {
+                return None;
+            }
+            Some(CursorMark { x, y, unit: unit_src * k, shape })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +757,27 @@ mod tests {
         assert!((r.x - 640.0).abs() < 1e-6 && (r.y - 360.0).abs() < 1e-6);
         assert!(rings[35][0].alpha < r.alpha && rings[35][0].r > r.r);
         assert!(rings[45].is_empty());
+    }
+
+    #[test]
+    fn cursor_follows_the_log_through_the_camera() {
+        let mut log = log_with_clicks(&[]);
+        log.moves = vec![(0, 0, 0), (1000, 2560, 1440)];
+        log.shapes = vec![(500, 1), (900, 3)];
+        // Zoomed 2x on the middle of the screen, drawn into a 1280x720 view.
+        let cams = vec![CameraRect { x: 640.0, y: 360.0, w: 1280.0, h: 720.0 }];
+        let marks = cursor_path(&log, &cams, 40, 2560.0, 1440.0, (0.0, 0.0, 1280.0, 720.0), 30.0, &|t| t, 0.0, 1.5);
+        assert_eq!(marks.len(), 40);
+        // At 0.5 s the cursor is in the middle of the screen: the middle of the view, text shape.
+        let m = marks[15].unwrap();
+        assert!((m.x - 640.0).abs() < 1.0 && (m.y - 360.0).abs() < 1.0, "{m:?}");
+        assert_eq!(m.shape, Shape::Text);
+        // The view is as wide as the camera: one source pixel per output pixel.
+        assert!((m.unit - 1.5).abs() < 1e-9);
+        // At 0.1 s it is near the top left: outside the zoomed view.
+        assert!(marks[3].is_none());
+        // Hidden from 0.9 s.
+        assert!(marks[28].is_none());
     }
 
     #[test]

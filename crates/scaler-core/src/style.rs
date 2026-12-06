@@ -27,6 +27,8 @@ pub struct Style {
     pub click_effect: ClickEffect,
     /// The click effect's colour.
     pub click_color: ClickColor,
+    /// The cursor Scaler draws, for recordings made without one in the picture.
+    pub cursor: CursorSize,
     /// Also render YouTube and Discord exports this way (with auto-zoom when it is on).
     /// Off: they are the plain recording, scaled.
     pub landscape: bool,
@@ -60,6 +62,21 @@ pub enum ClickEffect {
     Ripple,
     /// A soft filled dot that fades, like a fingertip.
     Dot,
+}
+
+/// The cursor Scaler draws (only for recordings whose cursor log says `drawn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CursorSize {
+    /// No cursor.
+    #[serde(rename = "off")]
+    Off,
+    #[default]
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "large")]
+    Large,
+    #[serde(rename = "xl")]
+    ExtraLarge,
 }
 
 /// The click effect's colour.
@@ -102,6 +119,7 @@ impl Default for Style {
             click_rings: false,
             click_effect: ClickEffect::Ring,
             click_color: ClickColor::White,
+            cursor: CursorSize::Normal,
             landscape: false,
             zoom: ZoomLook::Flat,
         }

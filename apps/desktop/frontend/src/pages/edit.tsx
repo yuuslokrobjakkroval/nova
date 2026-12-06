@@ -69,6 +69,7 @@ import {
   type ZoomEdit,
 } from "@/lib/editor";
 import { CLICK_RGB, backdropCss } from "@/lib/look";
+import { drawCursor, positionAt, shapeAt, unitFor } from "@/lib/pointer";
 import { basename } from "@/lib/format";
 import { useRec } from "@/lib/recorder";
 import { useStore } from "@/lib/store";
@@ -358,6 +359,7 @@ function Preview() {
     rings: look.click_rings,
     effect: look.click_effect,
     rgb: CLICK_RGB[look.click_color].join(","),
+    cursorUnit: data.cursor_drawn ? unitFor(look.cursor_size, data.height) : null,
     blur: look.backdrop === "blur",
     lean: look.zoom_look === "3d",
   };
@@ -452,6 +454,19 @@ function Preview() {
               g.strokeStyle = `rgba(${L.rgb},${a * (1 - p)})`;
               g.stroke();
             }
+          }
+        }
+        // The drawn cursor (recordings made without one), through the camera like the rings.
+        if (L.cursorUnit) {
+          const shape = shapeAt(d.shapes, t);
+          const at = positionAt(d.moves, t);
+          if (at && shape !== 3) {
+            const [cx, cy, cw, ch] = L.whole ? [0, 0, 1, 1] : camAt(st.cams, t);
+            // The part of the canvas the recording covers (all of it unless showing the whole recording).
+            const [ox, oy, vw, vh] = L.whole ? [((L.fw - L.wholeW) / 2) * dpr, ((L.fh - L.wholeH) / 2) * dpr, L.wholeW * dpr, L.wholeH * dpr] : [0, 0, w, h];
+            const px = ox + ((at[0] - cx) / cw) * vw,
+              py = oy + ((at[1] - cy) / ch) * vh;
+            drawCursor(g, shape, px, py, (L.cursorUnit * vw) / (cw * d.width));
           }
         }
       }

@@ -1,14 +1,15 @@
-//! Windows input polling: cursor position, mouse buttons, "a key went down", monitors.
+//! Windows input polling: cursor position and shape, mouse buttons, "a key went down",
+//! monitors.
 
 use std::ptr::null_mut;
 
-use scaler_core::cursor::Rect;
+use scaler_core::cursor::{Rect, Shape};
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 use windows_sys::Win32::Media::timeBeginPeriod;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows_sys::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo, IDC_HAND, IDC_IBEAM, LoadCursorW};
 
 use crate::recorder::Sample;
 
@@ -53,6 +54,10 @@ pub fn monitors() -> Vec<Monitor> {
 
 pub struct Poller {
     keys_down: [bool; 256],
+    /// The system's I-beam and hand cursors (handles, as numbers so the poller can move
+    /// between threads), to tell which one is showing.
+    text: usize,
+    hand: usize,
 }
 
 impl Default for Poller {
@@ -63,7 +68,8 @@ impl Default for Poller {
 
 impl Poller {
     pub fn new() -> Self {
-        Poller { keys_down: [false; 256] }
+        let load = |id| unsafe { LoadCursorW(null_mut(), id) } as usize;
+        Poller { keys_down: [false; 256], text: load(IDC_IBEAM), hand: load(IDC_HAND) }
     }
 
     fn down(vk: i32) -> bool {
@@ -71,10 +77,23 @@ impl Poller {
     }
 
     pub fn poll(&mut self) -> Option<Sample> {
-        let mut p = POINT { x: 0, y: 0 };
-        if unsafe { GetCursorPos(&mut p) } == 0 {
+        let mut info: CURSORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+        if unsafe { GetCursorInfo(&mut info) } == 0 {
             return None; // e.g. the secure desktop (UAC prompt) is showing
         }
+        let p: POINT = info.ptScreenPos;
+        let h = info.hCursor as usize;
+        let shape = if info.flags & CURSOR_SHOWING == 0 {
+            Shape::Hidden
+        } else if h == self.text && h != 0 {
+            Shape::Text
+        } else if h == self.hand && h != 0 {
+            Shape::Hand
+        } else {
+            // The arrow, and every shape Scaler does not draw (resize, busy, ...).
+            Shape::Arrow
+        };
         let buttons = Self::down(0x01) as u8 | (Self::down(0x02) as u8) << 1;
         // Any keyboard key (0x08 and up; 0x01-0x07 are mouse buttons) newly pressed?
         let mut key_pressed = false;
@@ -85,7 +104,7 @@ impl Poller {
             }
             self.keys_down[vk as usize] = now;
         }
-        Some(Sample { x: p.x, y: p.y, buttons, key_pressed })
+        Some(Sample { x: p.x, y: p.y, buttons, key_pressed, shape })
     }
 }
 

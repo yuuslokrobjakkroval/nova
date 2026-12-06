@@ -105,6 +105,10 @@ pub struct RecordOptions {
     pub system_audio: bool,
     pub fps: u32,
     pub folder: PathBuf,
+    /// Leave the cursor out of the picture: exports draw it from the cursor log, in the
+    /// size the look asks for (or not at all).
+    #[serde(default)]
+    pub draw_cursor: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,12 +202,14 @@ struct Plan {
     final_path: PathBuf,
     sys_path: PathBuf,
     has_mic: bool,
+    /// The picture has no cursor (`RecordOptions::draw_cursor`).
+    draw_cursor: bool,
 }
 
 impl Plan {
     fn new(o: &RecordOptions) -> Result<Plan, String> {
         let fps = o.fps.clamp(10, 60);
-        let (capture, area) = capture_filter(&o.source, fps)?;
+        let (capture, area) = capture_filter(&o.source, fps, !o.draw_cursor)?;
 
         let stamp = timestamp();
         let mut final_path = o.folder.join(format!("Scaler {stamp}.mkv"));
@@ -263,13 +269,13 @@ impl Plan {
         }
         a.push(path_str(&part_path)?);
 
-        Ok(Plan { args: a, area, part_path, final_path, sys_path, has_mic: mic.is_some() })
+        Ok(Plan { args: a, area, part_path, final_path, sys_path, has_mic: mic.is_some(), draw_cursor: o.draw_cursor })
     }
 }
 
 /// The `gfxcapture` source for `source`, and the captured area in screen coordinates.
-fn capture_filter(source: &Source, fps: u32) -> Result<(String, Rect), String> {
-    let common = format!("capture_cursor=1:max_framerate={fps}");
+fn capture_filter(source: &Source, fps: u32, cursor: bool) -> Result<(String, Rect), String> {
+    let common = format!("capture_cursor={}:max_framerate={fps}", cursor as u8);
     match source {
         Source::Monitor { index } => {
             let (h, m) = monitor_handle(*index)?;
@@ -411,12 +417,18 @@ impl Job {
         let t0 = video_t0.unwrap_or(self.spawned);
 
         // The cursor log as recorded (our clock); placed on the video's clock below.
-        let raw = cursor.finish(self.plan.final_path.to_str().map(str::to_owned));
+        let raw = cursor.finish(self.plan.final_path.to_str().map(str::to_owned), self.plan.draw_cursor);
         // ffmpeg reports progress after the encoder's buffering, so `t0` comes out late and
         // everything logged would land early in the video (click rings before the click).
         // Measure the difference from the video itself: where the log moves the cursor, the
-        // picture changes.
-        let t0 = match scaler_core::sync::video_lag(&self.plan.part_path, &shifted(&raw, t0, self.spawned)) {
+        // picture changes; with no cursor in the picture, where the app reacts to clicks.
+        let on_video = shifted(&raw, t0, self.spawned);
+        let lag = if self.plan.draw_cursor {
+            scaler_core::sync::click_lag(&self.plan.part_path, &on_video)
+        } else {
+            scaler_core::sync::video_lag(&self.plan.part_path, &on_video)
+        };
+        let t0 = match lag {
             Ok(Some(lag)) => shift_instant(t0, -lag),
             _ => shift_instant(t0, -DEFAULT_LAG_S),
         };
@@ -480,6 +492,9 @@ fn shifted(raw: &scaler_core::CursorLog, t0: Instant, spawned: Instant) -> scale
     log.moves = raw.moves.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
     log.clicks = raw.clicks.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
     log.keys = raw.keys.iter().filter_map(|&t| at(t)).collect();
+    // Shapes: the one showing when the video starts, then the changes.
+    let before = raw.shapes.iter().rev().find(|&&(t, _)| at(t).is_none()).map(|&(_, s)| (0, s));
+    log.shapes = before.into_iter().chain(raw.shapes.iter().filter_map(|&(t, s)| at(t).map(|t| (t, s)))).collect();
     log
 }
 

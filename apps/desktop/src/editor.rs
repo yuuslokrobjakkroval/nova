@@ -50,6 +50,12 @@ pub struct EditorData {
     has_cursor: bool,
     /// (seconds, x, y) with x, y from 0 to 1.
     clicks: Vec<(f64, f64, f64)>,
+    /// The recording has no cursor in its picture: the preview draws it from `moves` and `shapes`.
+    cursor_drawn: bool,
+    /// (seconds, x, y) with x, y from 0 to 1; only when `cursor_drawn`.
+    moves: Vec<(f64, f64, f64)>,
+    /// (seconds, shape: 0 arrow, 1 text, 2 hand, 3 hidden); only when `cursor_drawn`.
+    shapes: Vec<(f64, u8)>,
     auto_zooms: Vec<ZoomEdit>,
     saved: Option<Edit>,
 }
@@ -82,6 +88,19 @@ pub async fn editor_open(path: PathBuf, zoom: ZoomSettings, state: State<'_, Edi
         })
         .unwrap_or_default();
     let auto_zooms = log.as_ref().map(|l| zoom::plan(l, &zoom).iter().map(ZoomEdit::from).collect()).unwrap_or_default();
+    let drawn = log.as_ref().filter(|l| l.drawn);
+    let moves = drawn
+        .map(|l| {
+            l.moves
+                .iter()
+                .map(|m| {
+                    let (x, y) = l.normalise(m.1, m.2);
+                    (m.0 as f64 / 1000.0 - zoom.offset_s, x, y)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let shapes = drawn.map(|l| l.shapes.iter().map(|s| (s.0 as f64 / 1000.0 - zoom.offset_s, s.1)).collect()).unwrap_or_default();
     let codec = info.video_codec.to_ascii_lowercase();
     Ok(EditorData {
         playable: matches!(codec.as_str(), "h264" | "vp9" | "vp8" | "av1"),
@@ -93,6 +112,9 @@ pub async fn editor_open(path: PathBuf, zoom: ZoomSettings, state: State<'_, Edi
         has_audio: info.has_audio(),
         has_cursor: log.is_some(),
         clicks,
+        cursor_drawn: drawn.is_some(),
+        moves,
+        shapes,
         auto_zooms,
         saved: Edit::load_for(&path),
         path,

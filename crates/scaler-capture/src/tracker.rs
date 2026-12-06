@@ -156,7 +156,7 @@ fn handle(ev: ObsEvent, cfg: &TrackerConfig, rec: &mut Option<Recorder>, on_even
 }
 
 fn save(r: Recorder, recording: Option<String>, cfg: &TrackerConfig, on_event: &mut impl FnMut(TrackerEvent)) {
-    let log = r.finish(recording.clone());
+    let log = r.finish(recording.clone(), false);
     let out = match &recording {
         Some(p) => CursorLog::sidecar_path(Path::new(p)),
         None => {

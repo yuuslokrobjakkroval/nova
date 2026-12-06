@@ -115,6 +115,7 @@ export interface Style {
   click_rings: boolean;
   click_effect?: "ring" | "ripple" | "dot";
   click_color?: "white" | "yellow" | "teal" | "pink";
+  cursor?: "off" | "normal" | "large" | "xl";
   landscape: boolean;
   zoom?: "off" | "2d" | "3d";
 }
