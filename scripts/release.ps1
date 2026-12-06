@@ -12,14 +12,13 @@
        (default %USERPROFILE%\.tauri\scaler.key); on failure the version change is undone;
     3. writes dist-release\<version>\ with the installer and latest.json;
     4. commits "Release v<version>" (unless the version files were already committed),
-       tags v<version>, pushes both to this (private) repo;
-    5. creates the GitHub release with both files in the public releases repo named by
-       the update address in tauri.conf.json, and checks that the address
+       tags v<version>, pushes both;
+    5. creates the GitHub release with both files in the repo named by the update address
+       in tauri.conf.json, and checks that the address
        (.../releases/latest/download/latest.json) now offers the new version.
 
-  The code repo is private, and GitHub answers 404 to anyone not logged in for a private
-  repo's files, so installed apps could not see updates there. The installers and
-  latest.json live in a separate public repo that holds nothing else.
+  While that repo is private, GitHub answers 404 to anyone not logged in, so installed
+  apps cannot see updates: install each version from the release page instead.
 
   Installed copies of Scaler offer the update the next time they check.
 
@@ -69,7 +68,7 @@ $conf = Get-Content $confPath -Raw | ConvertFrom-Json
 $current = $conf.version
 $endpoint = $conf.plugins.updater.endpoints[0]
 if ($endpoint -notmatch 'github\.com/([^/]+)/([^/]+)/releases') { Fail "plugins.updater.endpoints[0] in tauri.conf.json is not a GitHub releases URL: $endpoint" }
-$repo = "$($Matches[1])/$($Matches[2])"   # the public releases repo (not this code repo)
+$repo = "$($Matches[1])/$($Matches[2])"
 
 # ---- checks ------------------------------------------------------------------------
 Step "Checking"
@@ -106,8 +105,9 @@ if (-not $BuildOnly) {
   & $gh release view "v$Version" --repo $repo *> $null
   $releaseCode = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
-  if ($repoCode -ne 0) { Fail "the releases repo github.com/$repo does not exist. Create it (public, with a README):`n  & `"$gh`" repo create $repo --public --add-readme" }
-  if ($vis -ne "PUBLIC") { Fail "github.com/$repo is $vis; it must be public or installed apps cannot see updates" }
+  if ($repoCode -ne 0) { Fail "github.com/$repo (from the update address in tauri.conf.json) was not found" }
+  $private = $vis -ne "PUBLIC"
+  if ($private) { Write-Warning "github.com/$repo is private: installed apps cannot see this update; install it from the release page." }
   if ($releaseCode -eq 0) { Fail "github.com/$repo already has a release v$Version" }
   Write-Host "Releasing $current -> $Version to github.com/$repo"
 }
@@ -193,7 +193,7 @@ if ((Invoke-Native { git.exe -C $root push -q origin main "refs/tags/v$Version" 
 # ---- GitHub release -----------------------------------------------------------------------
 Step "Publishing the GitHub release"
 $body = "$Notes`n`n**Install:** download ``$($exe.Name)`` and run it, or use System > Updates in Scaler."
-if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Scaler $Version" --notes $body }) -ne 0) {
+if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Scaler $Version" --notes $body --verify-tag }) -ne 0) {
   Fail "creating the release failed. The tag is pushed; run:`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --repo $repo --title `"Scaler $Version`" --notes `"$Notes`""
 }
 
@@ -201,7 +201,7 @@ if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --r
 Step "Checking the update address"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $seen = $null
-for ($i = 0; $i -lt 6 -and $seen -ne $Version; $i++) {
+for ($i = 0; -not $private -and $i -lt 6 -and $seen -ne $Version; $i++) {
   try {
     # GitHub serves release assets as application/octet-stream, so decode the bytes ourselves.
     $r = Invoke-WebRequest -UseBasicParsing -Uri $endpoint -Headers @{ "Cache-Control" = "no-cache" }
@@ -210,7 +210,10 @@ for ($i = 0; $i -lt 6 -and $seen -ne $Version; $i++) {
   } catch { $seen = $null }
   if ($seen -ne $Version) { Start-Sleep -Seconds 5 }
 }
-if ($seen -eq $Version) {
+if ($private) {
+  Write-Host "`nScaler $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
+  Write-Host "The repo is private, so install it from that page (Scaler's update check cannot see it)."
+} elseif ($seen -eq $Version) {
   Write-Host "`nScaler $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
   Write-Host "Installed copies will offer it the next time they check for updates."
 } else {
