@@ -68,7 +68,7 @@ import {
   type Span,
   type ZoomEdit,
 } from "@/lib/editor";
-import { backdropCss } from "@/lib/look";
+import { CLICK_RGB, backdropCss } from "@/lib/look";
 import { basename } from "@/lib/format";
 import { useRec } from "@/lib/recorder";
 import { useStore } from "@/lib/store";
@@ -348,8 +348,21 @@ function Preview() {
   const whole = !playing && zoomSel !== null;
   const [wholeW, wholeH] = fit(fw, fh, srcAspect);
 
-  const live = useRef({ fw, fh, whole, wholeW, wholeH, aspect, rings: look.click_rings, blur: look.backdrop === "blur", lean: look.zoom_look === "3d" });
-  live.current = { fw, fh, whole, wholeW, wholeH, aspect, rings: look.click_rings, blur: look.backdrop === "blur", lean: look.zoom_look === "3d" };
+  const liveNow = {
+    fw,
+    fh,
+    whole,
+    wholeW,
+    wholeH,
+    aspect,
+    rings: look.click_rings,
+    effect: look.click_effect,
+    rgb: CLICK_RGB[look.click_color].join(","),
+    blur: look.backdrop === "blur",
+    lean: look.zoom_look === "3d",
+  };
+  const live = useRef(liveNow);
+  live.current = liveNow;
 
   useEffect(() => {
     video = vidRef.current;
@@ -411,20 +424,34 @@ function Preview() {
         g.clearRect(0, 0, w, h);
         if (L.rings && !L.whole) {
           const [cx, cy, cw, ch] = camAt(st.cams, t);
+          // Same shapes as zoom.rs click_rings: ripple adds a fainter ring 140 ms later.
+          const shapes = L.effect === "ripple" ? [[0, 0.95], [0.14, 0.6]] : [[0, 0.95]];
+          const scale = Math.min(w, h) * (1 / Math.max(cw, 0.2)) ** 0.5;
           for (const [ct, x, y] of d.clicks) {
-            const age = t - ct;
-            if (age < 0 || age > 0.55) continue;
-            const p = age / 0.55;
-            const r = (0.018 + 0.05 * (1 - (1 - p) ** 3)) * Math.min(w, h) * (1 / Math.max(cw, 0.2)) ** 0.5;
             const px = ((x - cx) / cw) * w,
               py = ((y - cy) / ch) * h;
-            g.beginPath();
-            g.arc(px, py, r, 0, Math.PI * 2);
-            g.fillStyle = `rgba(255,255,255,${0.18 * (1 - p)})`;
-            g.fill();
-            g.lineWidth = 2.5 * dpr;
-            g.strokeStyle = `rgba(255,255,255,${0.95 * (1 - p)})`;
-            g.stroke();
+            for (const [delay, a] of shapes) {
+              const age = t - ct - delay;
+              if (age < 0 || age > 0.55) continue;
+              const p = age / 0.55;
+              const grow = 1 - (1 - p) ** 3;
+              g.beginPath();
+              if (L.effect === "dot") {
+                g.arc(px, py, (0.012 + 0.006 * grow) * scale, 0, Math.PI * 2);
+                g.fillStyle = `rgba(${L.rgb},${0.7 * (1 - p)})`;
+                g.fill();
+                g.lineWidth = 1 * dpr;
+                g.strokeStyle = `rgba(0,0,0,${0.25 * (1 - p)})`;
+                g.stroke();
+                continue;
+              }
+              g.arc(px, py, (0.018 + 0.05 * grow) * scale, 0, Math.PI * 2);
+              g.fillStyle = `rgba(${L.rgb},${0.18 * a * (1 - p)})`;
+              g.fill();
+              g.lineWidth = 2.5 * dpr;
+              g.strokeStyle = `rgba(${L.rgb},${a * (1 - p)})`;
+              g.stroke();
+            }
           }
         }
       }
@@ -584,7 +611,7 @@ function Transport() {
 function Inspector() {
   return (
     <aside className="flex w-[320px] shrink-0 flex-col border-l bg-sidebar/40">
-      <Tabs defaultValue="edit" className="min-h-0 flex-1 gap-0">
+      <Tabs defaultValue="edit" className="flex min-h-0 flex-1 flex-col gap-0">
         <div className="border-b p-2">
           <TabsList className="w-full">
             <TabsTrigger value="edit">Edit</TabsTrigger>

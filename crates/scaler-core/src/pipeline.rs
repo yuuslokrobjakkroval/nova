@@ -111,7 +111,8 @@ impl Options {
         if self.discord_target_mb <= 0.0 {
             return bad("discord-mb must be positive".into());
         }
-        if !(9.0 / 16.0 - 1e-6..=16.0 / 9.0 + 1e-6).contains(&self.zoom.window_aspect) {
+        // The app sends the shapes rounded to 4 decimals (16:9 is 1.7778, a hair over 16/9).
+        if !(9.0 / 16.0 - 1e-3..=16.0 / 9.0 + 1e-3).contains(&self.zoom.window_aspect) {
             return bad("the zoom window must be between 9:16 and 16:9".into());
         }
         if !(1.0..=4.0).contains(&self.zoom.zoom_in) {
@@ -840,7 +841,7 @@ fn camera_path(platform: Platform, opts: &Options, prep: &Prepared, layout: &Lay
     let cams = zoom::camera_path(log, sw, sh, layout.aspect(), fps, frames, &to_source, &segs, &opts.zoom);
     let rings = if opts.style.click_rings {
         let fg = (layout.fg_x as f64, layout.fg_y as f64, layout.fg_w as f64, layout.fg_h as f64);
-        zoom::click_rings(log, &cams, sw, sh, fg, fps, &to_source, opts.zoom.offset_s)
+        zoom::click_rings(log, &cams, sw, sh, fg, fps, &to_source, opts.zoom.offset_s, opts.style.click_effect)
     } else {
         Vec::new()
     };
@@ -1050,6 +1051,11 @@ mod tests {
     fn options_validation() {
         let mut o = Options::default();
         assert!(o.validate().is_ok());
+        // The app's 4:3 and 16:9 buttons, rounded.
+        for a in [1.3333, 1.7778, 0.5625] {
+            o.zoom.window_aspect = a;
+            assert!(o.validate().is_ok(), "{a}");
+        }
         o.zoom.window_aspect = 3.0;
         assert!(o.validate().is_err());
     }

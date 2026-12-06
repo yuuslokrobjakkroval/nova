@@ -113,6 +113,8 @@ export interface Style {
   corners: number;
   shadow: number;
   click_rings: boolean;
+  click_effect?: "ring" | "ripple" | "dot";
+  click_color?: "white" | "yellow" | "teal" | "pink";
   landscape: boolean;
   zoom?: "off" | "2d" | "3d";
 }

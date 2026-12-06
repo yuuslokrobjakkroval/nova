@@ -192,9 +192,17 @@ pub struct JobArgs {
     #[arg(long, default_value_t = 0.0)]
     pub shadow: f64,
 
-    /// Draw a ring on every click (auto-zoom only).
+    /// Show every click (auto-zoom only).
     #[arg(long)]
     pub click_rings: bool,
+
+    /// How a click looks: ring, ripple (two rings) or dot.
+    #[arg(long, default_value = "ring", value_parser = ["ring", "ripple", "dot"])]
+    pub click_effect: String,
+
+    /// The click effect's colour: white, yellow, teal or pink.
+    #[arg(long, default_value = "white", value_parser = ["white", "yellow", "teal", "pink"])]
+    pub click_color: String,
 
     /// Give YouTube and Discord exports the same look and auto-zoom (otherwise they are the plain recording, scaled).
     #[arg(long)]
@@ -263,6 +271,17 @@ impl JobArgs {
                 corners: self.corners,
                 shadow: self.shadow,
                 click_rings: self.click_rings,
+                click_effect: match self.click_effect.as_str() {
+                    "ripple" => scaler_core::style::ClickEffect::Ripple,
+                    "dot" => scaler_core::style::ClickEffect::Dot,
+                    _ => scaler_core::style::ClickEffect::Ring,
+                },
+                click_color: match self.click_color.as_str() {
+                    "yellow" => scaler_core::style::ClickColor::Yellow,
+                    "teal" => scaler_core::style::ClickColor::Teal,
+                    "pink" => scaler_core::style::ClickColor::Pink,
+                    _ => scaler_core::style::ClickColor::White,
+                },
                 landscape: self.style_all,
                 zoom: match self.zoom_style.as_str() {
                     "off" => scaler_core::style::ZoomLook::Off,

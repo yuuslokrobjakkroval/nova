@@ -19,6 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cursor::CursorLog;
+use crate::style::ClickEffect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -445,13 +446,19 @@ pub struct Ring {
     pub r: f64,
     /// 0..1
     pub alpha: f64,
+    /// A filled dot instead of a ring.
+    pub dot: bool,
 }
 
 const RING_S: f64 = 0.36;
+/// Ripple: the second ring starts this much later.
+const RIPPLE_GAP_S: f64 = 0.14;
 
 #[allow(clippy::too_many_arguments)]
-/// Rings for every output frame: each click grows a ring from 0.95x to 1.6x that fades
-/// over 360 ms. `fg` is where the camera view lands in the output (x, y, w, h).
+/// Click effects for every output frame. Ring: each click grows a ring from 0.95x to 1.6x
+/// that fades over 360 ms. Ripple: the same, and a second, fainter ring 140 ms later.
+/// Dot: a soft dot that swells a little and fades. `fg` is where the camera view lands in
+/// the output (x, y, w, h).
 pub fn click_rings(
     log: &CursorLog,
     cams: &[CameraRect],
@@ -461,7 +468,15 @@ pub fn click_rings(
     fps: f64,
     to_source: &dyn Fn(f64) -> f64,
     offset_s: f64,
+    effect: ClickEffect,
 ) -> Vec<Vec<Ring>> {
+    // (delay, alpha) of each shape a click makes.
+    let shapes: &[(f64, f64)] = match effect {
+        ClickEffect::Ripple => &[(0.0, 0.9), (RIPPLE_GAP_S, 0.6)],
+        _ => &[(0.0, 0.9)],
+    };
+    let dot = effect == ClickEffect::Dot;
+    let span = RING_S + shapes.last().map_or(0.0, |s| s.0);
     let clicks: Vec<(f64, f64, f64)> = log
         .clicks
         .iter()
@@ -477,16 +492,23 @@ pub fn click_rings(
     }
     for (i, cam) in cams.iter().enumerate() {
         let t = to_source(i as f64 / fps);
-        let from = clicks.partition_point(|c| c.0 < t - RING_S);
+        let from = clicks.partition_point(|c| c.0 < t - span);
         for c in clicks[from..].iter().take_while(|c| c.0 <= t) {
-            let p = ((t - c.0) / RING_S).clamp(0.0, 1.0);
             let k = fg.2 / cam.w;
             let (x, y) = (fg.0 + (c.1 - cam.x) * k, fg.1 + (c.2 - cam.y) * k);
             if x < fg.0 || y < fg.1 || x > fg.0 + fg.2 || y > fg.1 + fg.3 {
                 continue;
             }
-            let grow = 1.0 - (1.0 - p).powi(3);
-            out[i].push(Ring { x, y, r: base * (0.95 + 0.65 * grow), alpha: 0.9 * (1.0 - p).powf(1.5) });
+            for &(delay, a) in shapes {
+                let age = t - c.0 - delay;
+                if !(0.0..=RING_S).contains(&age) {
+                    continue;
+                }
+                let p = age / RING_S;
+                let grow = 1.0 - (1.0 - p).powi(3);
+                let r = if dot { base * (0.55 + 0.2 * grow) } else { base * (0.95 + 0.65 * grow) };
+                out[i].push(Ring { x, y, r, alpha: a * (1.0 - p).powf(1.5), dot });
+            }
         }
     }
     out
@@ -688,11 +710,27 @@ mod tests {
     fn rings_appear_after_a_click_and_fade() {
         let log = log_with_clicks(&[(1000, 1280, 720)]);
         let cams = vec![CameraRect { x: 0.0, y: 0.0, w: 2560.0, h: 1440.0 }; 60];
-        let rings = click_rings(&log, &cams, 2560.0, 1440.0, (0.0, 0.0, 1280.0, 720.0), 30.0, &|t| t, 0.0);
+        let rings = click_rings(&log, &cams, 2560.0, 1440.0, (0.0, 0.0, 1280.0, 720.0), 30.0, &|t| t, 0.0, ClickEffect::Ring);
         assert!(rings[29].is_empty());
         let r = rings[31][0];
         assert!((r.x - 640.0).abs() < 1e-6 && (r.y - 360.0).abs() < 1e-6);
         assert!(rings[35][0].alpha < r.alpha && rings[35][0].r > r.r);
         assert!(rings[45].is_empty());
+    }
+
+    #[test]
+    fn ripple_adds_a_later_ring_and_dot_fills() {
+        let log = log_with_clicks(&[(1000, 1280, 720)]);
+        let cams = vec![CameraRect { x: 0.0, y: 0.0, w: 2560.0, h: 1440.0 }; 60];
+        let fg = (0.0, 0.0, 1280.0, 720.0);
+        let ripple = click_rings(&log, &cams, 2560.0, 1440.0, fg, 30.0, &|t| t, 0.0, ClickEffect::Ripple);
+        // 140 ms in, the second ring starts; it outlives the first.
+        assert_eq!(ripple[31].len(), 1);
+        assert_eq!(ripple[36].len(), 2);
+        assert!(ripple[36][1].r < ripple[36][0].r);
+        assert_eq!(ripple[44].len(), 1);
+        let dot = click_rings(&log, &cams, 2560.0, 1440.0, fg, 30.0, &|t| t, 0.0, ClickEffect::Dot);
+        assert!(dot[31][0].dot && !ripple[31][0].dot);
+        assert!(dot[31][0].r < ripple[31][0].r);
     }
 }

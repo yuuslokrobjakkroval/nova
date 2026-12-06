@@ -15,6 +15,9 @@ export type Reframe = "" | "auto" | "fit" | "crop";
 export type ZoomLook = "off" | "2d" | "3d";
 /** Noise suppression on the voice: none, the classic filters, or DeepFilterNet. */
 export type Noise = "off" | "standard" | "ai";
+/** How a click is shown (style.rs ClickEffect), and its colour (ClickColor). */
+export type ClickEffect = "ring" | "ripple" | "dot";
+export type ClickColor = "white" | "yellow" | "teal" | "pink";
 
 export interface Settings {
   presets: Platform[];
@@ -47,6 +50,8 @@ export interface Settings {
   corners: number;
   shadow: number;
   click_rings: boolean;
+  click_effect: ClickEffect;
+  click_color: ClickColor;
   style_all: boolean;
   zoom_look: ZoomLook;
 }
@@ -81,6 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
   corners: 0.025,
   shadow: 0.6,
   click_rings: true,
+  click_effect: "ring",
+  click_color: "white",
   style_all: true,
   zoom_look: "2d",
 };
@@ -256,6 +263,8 @@ export const useStore = create<Store>((set, get) => ({
         corners: Number(s.corners),
         shadow: Number(s.shadow),
         click_rings: s.click_rings,
+        click_effect: s.click_effect,
+        click_color: s.click_color,
         landscape: s.style_all,
         zoom: s.zoom_look,
       },

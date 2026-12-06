@@ -36,3 +36,11 @@ export function backdropName(b: string): string {
   if (b === "blur") return "Blurred screen";
   return GRADIENTS.find((x) => x.id === b)?.name ?? b.toUpperCase();
 }
+
+/** Click effect colours, as RGB (scaler-core style.rs ClickColor::rgb). */
+export const CLICK_RGB: Record<"white" | "yellow" | "teal" | "pink", [number, number, number]> = {
+  white: [255, 255, 255],
+  yellow: [255, 214, 10],
+  teal: [45, 212, 191],
+  pink: [255, 64, 160],
+};

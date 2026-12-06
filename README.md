@@ -138,7 +138,9 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 | `--chapters` | Drafts YouTube chapters (at least `--chapter-min 60` s apart) at the strongest breaks, titled from the first words spoken. Embedded in the YouTube file and written to `<name>.chapters.txt` to paste into the description. Best with `--captions`. |
 | `--background harbor` | What is behind the recording: `blur` (default, the screen blurred), a gradient (`harbor ember slate moss rose sand`) or `#RRGGBB` |
 | `--padding 0.05 --corners 0.025 --shadow 0.6` | Space around the recording (fraction of the short side), rounded corners, soft drop shadow |
-| `--click-rings` | A ring grows where each click happened (auto-zoom) |
+| `--click-rings` | Mark each click (auto-zoom) |
+| `--click-effect ring\|ripple\|dot` | How a click looks: one ring, two rings in a row, or a soft dot (default `ring`) |
+| `--click-color white\|yellow\|teal\|pink` | The click effect's colour (default `white`) |
 | `--style-all` | Give YouTube and Discord the same look and auto-zoom; otherwise they are the plain recording, scaled |
 | `--zoom-style 3d` | How the auto-zoom looks: `2d` (default, straight in), `3d` (the recording leans a little toward where you click, in perspective, and lies flat again when zoomed out) or `off` (never zoom, the whole screen) |
 | `--noise ai` | Noise suppression on the voice: `standard` (default, FFmpeg filters), `ai` (DeepFilterNet3, built in, runs on the CPU: keyboard, fans, traffic, not only steady hiss) or `off` |
@@ -173,7 +175,7 @@ headphones there is no echo to find and nothing is done. DeepFilterNet3 comes fr
 
 ## How auto-zoom renders
 
-FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click rings → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
+FFmpeg decodes raw frames → Rust crops the camera region with sub-pixel accuracy (`fast_image_resize`, Lanczos3) and places it over the background (blurred screen, gradient or colour; padding, anti-aliased rounded corners and the shadow are prepared once), draws click effects (ring, ripple or dot, in a chosen colour) → FFmpeg encodes with NVENC. Frames travel over loopback TCP (Windows stdio pipes move only 4 KB at a time), and the compositor uses a small private thread pool so it does not starve the decoder. On an i5-14400F: about 118 fps from a 1440p60 source. Set `SCALER_PROFILE=1` to see where the time goes.
 Every TikTok export goes through this compositor (also `fit` and `crop`), which is ~3× faster than the equivalent FFmpeg filter graph; YouTube and Discord do with `--style-all`.
 
 The zoom rules and gradients come from Iitz (MIT, same author). A zoom starts at the click and is in 0.45 s

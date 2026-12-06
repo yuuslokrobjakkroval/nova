@@ -331,6 +331,8 @@ pub struct Compositor {
     v: (PlaneSpec, PlaneWork),
     /// 3D zoom: lean the recording; the widest view's width, in source pixels.
     tilt_full_w: Option<f64>,
+    /// The click effect's colour as Y, U, V.
+    click_yuv: (f64, f64, f64),
     /// A small private pool: using every core starves the ffmpeg decoder running
     /// alongside, and one preempted chunk stalls the whole frame (measured: 39 fps
     /// with 16 threads, 120+ fps with 4).
@@ -409,6 +411,7 @@ impl Compositor {
             plain_backdrop: py,
         };
         Ok(Compositor {
+            click_yuv: look.click_color.yuv(),
             src: Dims { w: src_w as usize, h: src_h as usize },
             out: Dims { w: ow, h: oh },
             layout,
@@ -472,7 +475,7 @@ impl Compositor {
                     .iter()
                     .map(|r| {
                         let (x, y, k) = p.forward(r.x - cx, r.y - cy);
-                        Ring { x: x + cx, y: y + cy, r: r.r * k, alpha: r.alpha }
+                        Ring { x: x + cx, y: y + cy, r: r.r * k, ..*r }
                     })
                     .collect();
                 &leaned[..]
@@ -486,19 +489,22 @@ impl Compositor {
         } else {
             (l.fg_x as f64, l.fg_y as f64, (l.fg_x + l.fg_w) as f64, (l.fg_y + l.fg_h) as f64)
         };
+        let (cy, cu, cv) = self.click_yuv;
         for r in rings {
-            draw_ring(oy, o.w, o.h, *r, 1.0, clip, false);
-            let rc = Ring { x: r.x / 2.0, y: r.y / 2.0, r: r.r / 2.0, alpha: r.alpha };
+            draw_ring(oy, o.w, o.h, *r, 1.0, clip, cy, true);
+            let rc = Ring { x: r.x / 2.0, y: r.y / 2.0, r: r.r / 2.0, ..*r };
             let cc = (clip.0 / 2.0, clip.1 / 2.0, clip.2 / 2.0, clip.3 / 2.0);
-            draw_ring(ou, o.w / 2, o.h / 2, rc, 0.5, cc, true);
-            draw_ring(ov, o.w / 2, o.h / 2, rc, 0.5, cc, true);
+            draw_ring(ou, o.w / 2, o.h / 2, rc, 0.5, cc, cu, false);
+            draw_ring(ov, o.w / 2, o.h / 2, rc, 0.5, cc, cv, false);
         }
         Ok(())
     }
 }
 
-/// A white ring with a faint dark edge and a light fill, anti-aliased, clipped to `clip`.
-fn draw_ring(p: &mut [u8], w: usize, h: usize, ring: Ring, scale: f64, clip: Rect4, chroma: bool) {
+/// A ring (with a faint dark edge on luma and a light fill) or a soft filled dot,
+/// anti-aliased, clipped to `clip`, drawn toward `target` (this plane's value of the colour).
+#[allow(clippy::too_many_arguments)]
+fn draw_ring(p: &mut [u8], w: usize, h: usize, ring: Ring, scale: f64, clip: Rect4, target: f64, luma: bool) {
     let thick = (ring.r * 0.14).max(2.0 * scale);
     let reach = ring.r + thick * 2.0 + 1.0;
     let x0 = (ring.x - reach).max(clip.0).max(0.0) as usize;
@@ -508,17 +514,25 @@ fn draw_ring(p: &mut [u8], w: usize, h: usize, ring: Ring, scale: f64, clip: Rec
     for y in y0..y1 {
         for x in x0..x1 {
             let d = ((x as f64 + 0.5 - ring.x).powi(2) + (y as f64 + 0.5 - ring.y).powi(2)).sqrt();
+            let v = &mut p[y * w + x];
+            let toward = |v: u8, t: f64, a: f64| (v as f64 + (t - v as f64) * a).round().clamp(0.0, 255.0) as u8;
+            if ring.dot {
+                // Solid in the middle, a soft rim, a faint dark halo on luma so it shows on white.
+                let cover = ((ring.r - d) / (ring.r * 0.25).max(1.0) + 0.5).clamp(0.0, 1.0);
+                if luma {
+                    let halo = (1.0 - ((d - ring.r).abs() / (thick * 1.5).max(1.0))).clamp(0.0, 1.0) * 0.25;
+                    *v = toward(*v, 16.0, halo * ring.alpha);
+                }
+                *v = toward(*v, target, cover * 0.7 * ring.alpha);
+                continue;
+            }
             let line = (thick / 2.0 + 0.5 - (d - ring.r).abs()).clamp(0.0, 1.0);
             let edge = (thick / 2.0 + 0.5 - (d - ring.r - thick).abs()).clamp(0.0, 1.0) * 0.35;
             let fill = if d < ring.r { 0.16 } else { 0.0 };
-            let v = &mut p[y * w + x];
-            let toward = |v: u8, t: f64, a: f64| (v as f64 + (t - v as f64) * a).round().clamp(0.0, 255.0) as u8;
-            if chroma {
-                *v = toward(*v, 128.0, (line + fill).min(1.0) * ring.alpha);
-            } else {
+            if luma {
                 *v = toward(*v, 16.0, edge * ring.alpha);
-                *v = toward(*v, 235.0, (line + fill).min(1.0) * ring.alpha);
             }
+            *v = toward(*v, target, (line + fill).min(1.0) * ring.alpha);
         }
     }
 }
@@ -864,7 +878,7 @@ mod tests {
         let l = Layout::new(1280, 720, 16.0 / 9.0, 0.08);
         let mut c = Compositor::new(sw as u32, sh as u32, l, &look).unwrap();
         let mut out = vec![0u8; c.out_frame_len()];
-        let ring = Ring { x: (l.fg_x + l.fg_w / 4) as f64, y: (l.fg_y + l.fg_h / 2) as f64, r: 30.0, alpha: 1.0 };
+        let ring = Ring { x: (l.fg_x + l.fg_w / 4) as f64, y: (l.fg_y + l.fg_h / 2) as f64, r: 30.0, alpha: 1.0, dot: false };
         c.compose(&src, CameraRect { x: 0.0, y: 0.0, w: 640.0, h: 360.0 }, &[ring], &mut out).unwrap();
         let ow = 1280usize;
         // The ring brightens the black left half on its circle.

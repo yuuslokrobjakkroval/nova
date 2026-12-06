@@ -21,8 +21,12 @@ pub struct Style {
     pub corners: f64,
     /// Drop shadow strength (0 to 1). Only visible with padding.
     pub shadow: f64,
-    /// Draw a ring where each click happens.
+    /// Show each click (the name is from when the only effect was a ring).
     pub click_rings: bool,
+    /// How a click is shown, when `click_rings` is on.
+    pub click_effect: ClickEffect,
+    /// The click effect's colour.
+    pub click_color: ClickColor,
     /// Also render YouTube and Discord exports this way (with auto-zoom when it is on).
     /// Off: they are the plain recording, scaled.
     pub landscape: bool,
@@ -45,9 +49,62 @@ pub enum ZoomLook {
     Tilt,
 }
 
+/// How a click is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClickEffect {
+    /// One ring that grows and fades.
+    #[default]
+    Ring,
+    /// Two rings, one after the other, like a ripple.
+    Ripple,
+    /// A soft filled dot that fades, like a fingertip.
+    Dot,
+}
+
+/// The click effect's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClickColor {
+    #[default]
+    White,
+    Yellow,
+    Teal,
+    Pink,
+}
+
+impl ClickColor {
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            ClickColor::White => (255, 255, 255),
+            ClickColor::Yellow => (255, 214, 10),
+            ClickColor::Teal => (45, 212, 191),
+            ClickColor::Pink => (255, 64, 160),
+        }
+    }
+
+    /// Limited-range BT.709 Y, U, V (what the compositor's frames use).
+    pub fn yuv(self) -> (f64, f64, f64) {
+        let (r, g, b) = self.rgb();
+        let (r, g, b) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        (16.0 + 219.0 * y, 128.0 + 224.0 * (b - y) / 1.8556, 128.0 + 224.0 * (r - y) / 1.5748)
+    }
+}
+
 impl Default for Style {
     fn default() -> Self {
-        Style { backdrop: "blur".into(), padding: 0.0, corners: 0.0, shadow: 0.0, click_rings: false, landscape: false, zoom: ZoomLook::Flat }
+        Style {
+            backdrop: "blur".into(),
+            padding: 0.0,
+            corners: 0.0,
+            shadow: 0.0,
+            click_rings: false,
+            click_effect: ClickEffect::Ring,
+            click_color: ClickColor::White,
+            landscape: false,
+            zoom: ZoomLook::Flat,
+        }
     }
 }
 
@@ -289,6 +346,21 @@ pub fn half(m: &[u8], w: usize, h: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn click_colours_in_yuv() {
+        let (y, u, v) = ClickColor::White.yuv();
+        assert!((y - 235.0).abs() < 0.01 && (u - 128.0).abs() < 0.01 && (v - 128.0).abs() < 0.01);
+        // Yellow: bright, little blue; pink: lots of red.
+        let (y, u, _) = ClickColor::Yellow.yuv();
+        assert!(y > 180.0 && u < 70.0);
+        assert!(ClickColor::Pink.yuv().2 > 200.0);
+        // Older settings without the new fields still load.
+        let s: Style = serde_json::from_str(r#"{"click_rings":true}"#).unwrap();
+        assert_eq!((s.click_effect, s.click_color), (ClickEffect::Ring, ClickColor::White));
+        let s: Style = serde_json::from_str(r#"{"click_effect":"ripple","click_color":"teal"}"#).unwrap();
+        assert_eq!((s.click_effect, s.click_color), (ClickEffect::Ripple, ClickColor::Teal));
+    }
 
     #[test]
     fn layouts_without_padding_match_the_old_vertical_ones() {

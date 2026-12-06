@@ -1,15 +1,16 @@
-// "Look" settings: what is behind the recording, padding, corners, shadow, click rings.
+// "Look" settings: what is behind the recording, padding, corners, shadow, click effects.
 // The preview mirrors what the renderer (scaler-core render.rs) draws.
 
 import { Check, Sparkles } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Slider } from "@/components/arc/slider/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SettingRow } from "@/components/bits";
-import { COLORS, GRADIENTS, backdropCss, backdropName } from "@/lib/look";
-import { useStore } from "@/lib/store";
+import { CLICK_RGB, COLORS, GRADIENTS, backdropCss, backdropName } from "@/lib/look";
+import { useStore, type ClickColor, type ClickEffect } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /** A pretend screen recording: a dark app with a sidebar and some lines. */
@@ -56,7 +57,74 @@ function Frame({ ratio, width, aspect }: { ratio: string; width: string; aspect:
         }}
       >
         <FakeScreen />
-        {s.click_rings && <span className="absolute top-[38%] left-[58%] aspect-square w-[9%] min-w-2 rounded-full border border-white/90 bg-white/15" />}
+        {s.click_rings && <ClickMark effect={s.click_effect} color={s.click_color} />}
+      </div>
+    </div>
+  );
+}
+
+/** The click effect in the small previews. */
+function ClickMark({ effect, color }: { effect: ClickEffect; color: ClickColor }) {
+  const c = CLICK_RGB[color].join(",");
+  const at = "absolute top-[38%] left-[58%] aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full";
+  if (effect === "dot") return <span className={cn(at, "w-[6%] min-w-1.5")} style={{ background: `rgba(${c},0.7)`, boxShadow: "0 0 0 1px rgba(0,0,0,0.25)" }} />;
+  return (
+    <>
+      <span className={cn(at, "w-[9%] min-w-2 border")} style={{ borderColor: `rgba(${c},0.9)`, background: `rgba(${c},0.15)` }} />
+      {effect === "ripple" && <span className={cn(at, "w-[14%] min-w-3 border")} style={{ borderColor: `rgba(${c},0.45)` }} />}
+    </>
+  );
+}
+
+const CLICK_HELP: Record<ClickEffect | "off", string> = {
+  off: "Clicks are not marked.",
+  ring: "A ring grows where you click, so viewers see what you pressed.",
+  ripple: "Two rings spread out from each click, one after the other.",
+  dot: "A soft dot appears where you click, like a fingertip.",
+};
+
+/** Off / Ring / Ripple / Dot, and the colour. */
+function ClickEffectPicker() {
+  const s = useStore((x) => x.settings);
+  const set = useStore((x) => x.setSettings);
+  const value = s.click_rings ? s.click_effect : "off";
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <Label className="text-sm">Clicks</Label>
+        <SegmentedControl
+          label="Click effect"
+          options={[
+            { value: "off", label: "Off" },
+            { value: "ring", label: "Ring" },
+            { value: "ripple", label: "Ripple" },
+            { value: "dot", label: "Dot" },
+          ]}
+          value={value}
+          onValueChange={(v) => set(v === "off" ? { click_rings: false } : { click_rings: true, click_effect: v as ClickEffect })}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {CLICK_HELP[value]}
+        {s.click_rings && " Needs a cursor log."}
+      </p>
+      <div className={cn("flex items-center gap-2", !s.click_rings && "pointer-events-none opacity-40")}>
+        <span className="mr-1 text-xs text-muted-foreground">Colour</span>
+        {(Object.keys(CLICK_RGB) as ClickColor[]).map((c) => {
+          const on = s.click_color === c;
+          return (
+            <button
+              key={c}
+              type="button"
+              aria-label={c}
+              aria-pressed={on}
+              title={c[0].toUpperCase() + c.slice(1)}
+              onClick={() => set({ click_color: c })}
+              className={cn("size-6 rounded-full border border-black/20 transition hover:scale-110", on && "ring-2 ring-primary ring-offset-2 ring-offset-background")}
+              style={{ background: `rgb(${CLICK_RGB[c].join(",")})` }}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -126,9 +194,7 @@ export function LookSection() {
         <Field label="Shadow" display={pct(s.shadow)} value={s.shadow} min={0} max={1} step={0.05} onChange={(shadow) => set({ shadow })} />
       </div>
 
-      <SettingRow htmlFor="opt-rings" title="Ring on clicks" hint="A ring grows where you click, so viewers see what you pressed. Needs a cursor log.">
-        <Switch id="opt-rings" checked={s.click_rings} onCheckedChange={(click_rings) => set({ click_rings })} />
-      </SettingRow>
+      <ClickEffectPicker />
       <SettingRow htmlFor="opt-style-all" title="YouTube and Discord too" hint="Same look and auto-zoom there. Off: those exports are the plain recording, scaled.">
         <Switch id="opt-style-all" checked={s.style_all} onCheckedChange={(style_all) => set({ style_all })} />
       </SettingRow>
