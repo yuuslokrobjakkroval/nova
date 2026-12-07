@@ -1,6 +1,6 @@
 ; Castwell was called Scaler up to 0.3.7, and Windows keeps that install under the old
-; name. After installing Castwell, remove the old copy: its program files and shortcuts
-; only. Settings, recordings and the editor data stay (they belong to the app id, which
+; name. After installing Castwell, remove the old copy (program files and shortcuts
+; only) and add a Castwell Start menu shortcut. Settings, recordings and the editor data stay (they belong to the app id, which
 ; did not change, and the old uninstaller deletes them only with /DELETEAPPDATA).
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -20,5 +20,11 @@
       RMDir "$R1"
     ${EndIf}
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Scaler"
+    ; An update only refreshes shortcuts that already exist, and the old ones were
+    ; called Scaler (removed above): make the Castwell one.
+    ${IfNot} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+      CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    ${EndIf}
   ${EndIf}
 !macroend
