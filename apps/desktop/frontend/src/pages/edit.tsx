@@ -141,7 +141,7 @@ export function EditPage() {
 /** Zoom depth, window shape and cursor offset are shared settings: automatic zooms follow them. */
 function useSettingsFollow() {
   const s = useStore((x) => x.settings);
-  const key = `${s.zoom_auto}|${s.window_aspect}|${s.cursor_offset}|${s.zoom_look}`;
+  const key = `${s.zoom_auto}|${s.zoom_out_after}|${s.window_aspect}|${s.cursor_offset}|${s.zoom_look}`;
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);
@@ -680,6 +680,7 @@ function EditTab() {
   const cuts = useEditor((s) => s.cuts);
   const manual = useEditor((s) => s.manual);
   const zoomAuto = useStore((s) => s.settings.zoom_auto);
+  const zoomOutAfter = useStore((s) => s.settings.zoom_out_after);
   const windowAspect = useStore((s) => s.settings.window_aspect);
   const off = useStore((s) => s.settings.zoom_look === "off");
   const set = useStore((s) => s.setSettings);
@@ -760,6 +761,23 @@ function EditTab() {
         </p>
         {!manual && data.has_cursor && (
           <Slider label="Automatic depth" value={Number(zoomAuto)} min={1.25} max={3} step={0.05} format={(v) => `${v.toFixed(1)}×`} onValueChange={(v) => set({ zoom_auto: v })} />
+        )}
+        {!manual && data.has_cursor && (
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <Label className="text-sm">Zoom out after</Label>
+              <p className="text-xs text-muted-foreground">With no click for this long</p>
+            </div>
+            <SegmentedControl
+              label="Zoom out after"
+              options={[
+                { value: "1.5", label: "1.5 s" },
+                { value: "3", label: "3 s" },
+              ]}
+              value={String(Number(zoomOutAfter) || 1.5)}
+              onValueChange={(v) => set({ zoom_out_after: Number(v) })}
+            />
+          </div>
         )}
         <div className="flex items-center justify-between gap-3">
           <Label className="text-sm">Window shape (9:16)</Label>

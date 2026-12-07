@@ -1,11 +1,10 @@
 //! Auto-zoom camera. Clicks become zoom segments (rules from Iitz, f:/Project/App/dolly,
 //! MIT, same author):
 //!
-//! - clicks less than 3 s apart form one group; key presses during a group keep it going;
-//! - a zoom starts at the group's first click and is in 0.45 s later, holds 1.5 s after
-//!   its last activity, then moves out over 0.6 s;
-//! - groups that would almost touch (less than 1 s between one's end and the next's
-//!   start) merge;
+//! - a zoom starts at a click and is in 0.45 s later; more clicks (or key presses) keep it
+//!   in, and once nothing happens for "zoom out after" (1.5 s, or 3 s) it moves out over
+//!   0.6 s. A click after that starts a new zoom;
+//! - a click while the view is still moving out zooms back in from where it is;
 //! - depth is the chosen zoom for close clicks, less when they are spread out;
 //! - close clicks hold on the first click; spread-out ones follow the cursor, moving only
 //!   when it leaves the middle of the view, just far enough to bring it back.
@@ -30,14 +29,15 @@ pub struct ZoomSettings {
     pub window_aspect: f64,
     /// Zoom on close-together clicks, relative to the widest view.
     pub zoom_in: f64,
-    /// Clicks closer together than this form one zoom.
+    /// Clicks closer together than this form one zoom (see `zoom_out_after`).
     pub group_gap_s: f64,
     /// Zooming in takes this long, from the first click.
     pub ease_in_s: f64,
-    /// Stay zoomed this long after the last click or key press.
+    /// Stay zoomed this long after the last click or key press (see `zoom_out_after`).
     pub hold_s: f64,
     pub ease_out_s: f64,
-    /// Zooms with less than this between them become one.
+    /// Zooms that start less than this after the one before starts moving out become one
+    /// (0: only overlapping ones; the app always zooms out after `hold_s`).
     pub merge_gap_s: f64,
     /// Following: the camera moves only when the cursor leaves this central fraction of the view.
     pub deadzone: f64,
@@ -57,17 +57,30 @@ const PAN_RESPONSE_S: f64 = 0.7;
 const PAN_SMOOTH_S: f64 = 0.2;
 /// How much faster the camera moves per view-width it is behind.
 const CATCH_UP: f64 = 1.5;
+/// Zoom out once there has been no click or key press for this long (the default).
+pub const ZOOM_OUT_AFTER_S: f64 = 1.5;
+
+impl ZoomSettings {
+    /// Zoom out once there has been no click or key press for `secs` (1.5 or 3 in the app);
+    /// a click after that is a new zoom.
+    pub fn zoom_out_after(mut self, secs: f64) -> Self {
+        let secs = if secs.is_finite() { secs.clamp(0.5, 10.0) } else { ZOOM_OUT_AFTER_S };
+        self.group_gap_s = secs;
+        self.hold_s = secs;
+        self
+    }
+}
 
 impl Default for ZoomSettings {
     fn default() -> Self {
         ZoomSettings {
             window_aspect: 1.0,
             zoom_in: 1.8,
-            group_gap_s: 3.0,
+            group_gap_s: ZOOM_OUT_AFTER_S,
             ease_in_s: 0.45,
-            hold_s: 1.5,
+            hold_s: ZOOM_OUT_AFTER_S,
             ease_out_s: 0.6,
-            merge_gap_s: 1.0,
+            merge_gap_s: 0.0,
             deadzone: 0.6,
             pan_response_s: PAN_RESPONSE_S,
             pan_smooth_s: PAN_SMOOTH_S,
@@ -170,7 +183,7 @@ pub fn plan(log: &CursorLog, s: &ZoomSettings) -> Vec<Segment> {
     let mut merged: Vec<Segment> = Vec::with_capacity(segs.len());
     for seg in segs.drain(..) {
         match merged.last_mut() {
-            Some(m) if seg.start - (m.end + s.ease_out_s) < s.merge_gap_s => {
+            Some(m) if seg.start - m.end < s.merge_gap_s => {
                 m.end = m.end.max(seg.end);
                 m.follow = true; // two places: follow between them
                 m.depth = m.depth.min(seg.depth);
@@ -577,25 +590,36 @@ mod tests {
     #[test]
     fn clicks_group_and_merge() {
         let s = ZoomSettings::default();
-        // Two clicks 2 s apart: one zoom. A click 10 s later: another.
-        let log = log_with_clicks(&[(5000, 100, 100), (7000, 120, 110), (17000, 2000, 1000)]);
+        // Two clicks 1 s apart: one zoom, out 1.5 s after the second. A click 10 s later: another.
+        let log = log_with_clicks(&[(5000, 100, 100), (6000, 120, 110), (16000, 2000, 1000)]);
         let p = plan(&log, &s);
         assert_eq!(p.len(), 2);
-        assert!((p[0].start - 5.0).abs() < 1e-9 && (p[0].end - 8.5).abs() < 1e-9);
+        assert!((p[0].start - 5.0).abs() < 1e-9 && (p[0].end - 7.5).abs() < 1e-9);
         assert!(!p[0].follow);
-        // 3.5 s apart: separate groups, but the zooms nearly touch, so they merge.
-        let p = plan(&log_with_clicks(&[(5000, 100, 100), (8000, 2400, 1300)]), &s);
+        // 2.5 s apart: it zooms out in between...
+        let apart = log_with_clicks(&[(5000, 100, 100), (7500, 2400, 1300)]);
+        assert_eq!(plan(&apart, &s).len(), 2);
+        // ...unless the zoom holds 3 s.
+        let p = plan(&apart, &s.zoom_out_after(3.0));
         assert_eq!(p.len(), 1);
         assert!(p[0].follow);
+        // 1.5 s without a click means out, even if the next click comes while it moves out.
+        let p = plan(&log_with_clicks(&[(5000, 100, 100), (6800, 2400, 1300)]), &s);
+        assert_eq!(p.len(), 2);
+        assert!((p[0].end - 6.5).abs() < 1e-9 && (p[1].start - 6.8).abs() < 1e-9);
     }
 
     #[test]
     fn typing_keeps_the_zoom() {
         let s = ZoomSettings::default();
         let mut log = log_with_clicks(&[(5000, 100, 100)]);
-        log.keys = vec![6000, 8000, 10000];
+        log.keys = vec![6000, 7000, 8000];
         let p = plan(&log, &s);
-        assert!((p[0].end - 11.5).abs() < 1e-9, "{p:?}");
+        assert!((p[0].end - 9.5).abs() < 1e-9, "{p:?}");
+        // A pause in the typing longer than the hold: it zooms out.
+        log.keys = vec![6000, 8000];
+        let p = plan(&log, &s);
+        assert!((p[0].end - 7.5).abs() < 1e-9, "{p:?}");
     }
 
     #[test]

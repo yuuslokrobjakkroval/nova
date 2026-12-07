@@ -114,7 +114,15 @@ export const useEditor = create<EditorStore>(() => ({ ...EMPTY, view: (localStor
 
 function zoomSettings() {
   const s = useStore.getState().settings;
-  return { window_aspect: Number(s.window_aspect) || 1, zoom_in: Number(s.zoom_auto) || 1.8, offset_s: Number(s.cursor_offset) || 0 };
+  // Zoom out after this long without a click (zoom.rs ZoomSettings::zoom_out_after).
+  const after = Number(s.zoom_out_after) || 1.5;
+  return {
+    window_aspect: Number(s.window_aspect) || 1,
+    zoom_in: Number(s.zoom_auto) || 1.8,
+    offset_s: Number(s.cursor_offset) || 0,
+    group_gap_s: after,
+    hold_s: after,
+  };
 }
 
 /** The auto-zoom is turned off: the whole recording all the time. */

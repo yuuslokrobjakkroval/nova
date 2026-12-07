@@ -26,6 +26,8 @@ export interface Settings {
   out_dir: string | null;
   reframe: Reframe; // "" = automatic
   zoom_auto: number;
+  /** Auto-zoom: zoom out after this many seconds without a click (1.5 or 3). */
+  zoom_out_after: number;
   zoom_fit: number;
   focus_x: number;
   window_aspect: number;
@@ -64,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   out_dir: null,
   reframe: "",
   zoom_auto: 1.8,
+  zoom_out_after: 1.5,
   zoom_fit: 1.0,
   focus_x: 0.5,
   window_aspect: 1,
@@ -243,6 +246,7 @@ export const useStore = create<Store>((set, get) => ({
       zoom,
       window_aspect: Number(s.window_aspect),
       cursor_offset: Number(s.cursor_offset) || 0,
+      zoom_out_after: Number(s.zoom_out_after) || 1.5,
       focus_x: Number(s.focus_x),
       focus_y: 0.5,
       cut_silence: s.cut_silence,

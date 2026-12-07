@@ -44,6 +44,8 @@ pub struct JobSpec {
     pub window_aspect: f64,
     pub cursor: Option<PathBuf>,
     pub cursor_offset: f64,
+    /// Auto: zoom out after this many seconds without a click or key press.
+    pub zoom_out_after: f64,
     pub focus_x: f32,
     pub focus_y: f32,
     pub cut_silence: bool,
@@ -87,6 +89,7 @@ impl Default for JobSpec {
             window_aspect: 1.0,
             cursor: None,
             cursor_offset: 0.0,
+            zoom_out_after: crate::zoom::ZOOM_OUT_AFTER_S,
             focus_x: 0.5,
             focus_y: 0.5,
             cut_silence: false,
@@ -145,7 +148,8 @@ impl JobSpec {
                 zoom_in: self.zoom.map(f64::from).unwrap_or(ZoomSettings::default().zoom_in),
                 offset_s: self.cursor_offset,
                 ..ZoomSettings::default()
-            },
+            }
+            .zoom_out_after(self.zoom_out_after),
             cursor_log: self.cursor.clone(),
             sharpen: self.sharpen,
             noise: self.noise.unwrap_or(if self.clean_audio { crate::audio::Noise::Standard } else { crate::audio::Noise::Off }),

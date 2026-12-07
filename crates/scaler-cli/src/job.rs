@@ -90,6 +90,10 @@ pub struct JobArgs {
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     pub cursor_offset: f64,
 
+    /// Auto mode: zoom out after this many seconds without a click or key press.
+    #[arg(long, default_value_t = 1.5)]
+    pub zoom_out_after: f64,
+
     /// Fit/crop mode: horizontal centre of the region, 0 = left edge, 1 = right edge.
     #[arg(long, default_value_t = 0.5)]
     pub focus_x: f32,
@@ -244,6 +248,7 @@ impl JobArgs {
             window_aspect: self.window.aspect(),
             cursor: self.cursor.clone(),
             cursor_offset: self.cursor_offset,
+            zoom_out_after: self.zoom_out_after,
             focus_x: self.focus_x,
             focus_y: self.focus_y,
             cut_silence: self.cut_silence,
