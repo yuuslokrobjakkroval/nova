@@ -5,7 +5,7 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent, PointerEvent
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { PanInfo, Transition, Variants } from "motion/react";
-import { ChevronDown, LoaderCircle, LogOut, Monitor, Moon, Sun, SunMoon } from "lucide-react";
+import { ChevronDown, LoaderCircle, LogOut, Monitor, Moon, Sun, SunMoon } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./user-menu.module.css";
 

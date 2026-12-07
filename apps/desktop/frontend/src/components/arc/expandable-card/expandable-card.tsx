@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef, CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { Transition, Variants } from "motion/react";
-import { ChevronDown as NavArrowDown } from "lucide-react";
+import { ChevronDown as NavArrowDown } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./expandable-card.module.css";
 

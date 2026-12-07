@@ -2,7 +2,7 @@
 // the recording (content protection), so it can sit on top of what is being recorded.
 
 import { useEffect, useState } from "react";
-import { GripVertical, Loader2, Square } from "lucide-react";
+import { GripVertical, Loader2, Square } from "@/components/icons";
 
 import { on } from "@/lib/backend";
 import { duration, size } from "@/lib/format";

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FolderOpen, RotateCcw, Scissors, Subtitles, ListOrdered, SplitSquareVertical, Info } from "lucide-react";
+import { Check, ChevronDown, FolderOpen, RotateCcw, Scissors, Subtitles, ListOrdered, SplitSquareVertical, Info } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -367,7 +367,7 @@ export function SettingsBody() {
                   step={0.05}
                   onChange={(v) => set({ system_volume: v })}
                 />
-                <p className="text-xs text-muted-foreground">App sounds, music and videos playing while you record with Scaler. Older recordings and OBS files have them mixed in, so this does not apply there.</p>
+                <p className="text-xs text-muted-foreground">App sounds, music and videos playing while you record with Castwell. Older recordings and OBS files have them mixed in, so this does not apply there.</p>
               </div>
 
               <div className="flex items-center justify-between gap-3">

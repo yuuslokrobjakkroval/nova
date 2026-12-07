@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, X } from "@/components/icons";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./multi-select.module.css";

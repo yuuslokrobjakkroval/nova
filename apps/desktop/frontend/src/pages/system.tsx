@@ -1,4 +1,4 @@
-import { CheckCircle2, FolderOpen, LogOut, RefreshCw, Server, XCircle } from "lucide-react";
+import { CheckCircle2, FolderOpen, LogOut, RefreshCw, Server, XCircle } from "@/components/icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "@/lib/theme";
@@ -16,7 +16,7 @@ import { backend } from "@/lib/backend";
 import { fail, runDoctor, useStore } from "@/lib/store";
 
 const CHECK_NAMES: Record<string, { title: string; missing: string }> = {
-  ffmpeg: { title: "FFmpeg", missing: isDesktop ? "Required. Install it (winget install Gyan.FFmpeg) and restart Scaler." : "Required. Install it on the server PC and restart the server." },
+  ffmpeg: { title: "FFmpeg", missing: isDesktop ? "Required. Install it (winget install Gyan.FFmpeg) and restart Castwell." : "Required. Install it on the server PC and restart the server." },
   ffprobe: { title: "FFprobe", missing: "Comes with FFmpeg." },
   encoder: { title: "GPU encoder (NVENC)", missing: "Exports still work on the CPU, just slower. Update the NVIDIA driver." },
   whisper: { title: "whisper.cpp", missing: "Needed for captions, parts and chapters. Put whisper-cli in the data folder." },
@@ -34,13 +34,13 @@ export function SystemPage() {
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title={isDesktop ? "System" : "Server"} description={isDesktop ? "What Scaler found on this PC, updates and app preferences" : "What the Scaler server found on its PC, and this browser's preferences"} />
+      <PageHeader title={isDesktop ? "System" : "Server"} description={isDesktop ? "What Castwell found on this PC, updates and app preferences" : "What the Castwell server found on its PC, and this browser's preferences"} />
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-3xl space-y-5 p-6">
           <Card>
             <CardHeader>
               <CardTitle>Machine check</CardTitle>
-              <CardDescription>{isDesktop ? "Tools Scaler uses to read, edit and encode video." : "Tools the server uses to read, edit and encode video."}</CardDescription>
+              <CardDescription>{isDesktop ? "Tools Castwell uses to read, edit and encode video." : "Tools the server uses to read, edit and encode video."}</CardDescription>
               <CardAction>
                 <Button
                   variant="outline"
@@ -82,7 +82,7 @@ export function SystemPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Connection</CardTitle>
-                <CardDescription>This browser is logged in to the Scaler server{serverVersion ? ` (version ${serverVersion})` : ""}.</CardDescription>
+                <CardDescription>This browser is logged in to the Castwell server{serverVersion ? ` (version ${serverVersion})` : ""}.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap items-center gap-3">
                 <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
@@ -155,7 +155,7 @@ function StartAsBar() {
     <Card>
       <CardHeader>
         <CardTitle>Start-up</CardTitle>
-        <CardDescription>How Scaler opens.</CardDescription>
+        <CardDescription>How Castwell opens.</CardDescription>
       </CardHeader>
       <CardContent className="flex items-center gap-4">
         <div className="min-w-0 flex-1">

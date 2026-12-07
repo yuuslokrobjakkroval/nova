@@ -1,4 +1,6 @@
-# scaler
+# Castwell
+
+Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Scaler; the code still uses the `scaler` names.)
 
 Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for TikTok, YouTube and Discord.
 

@@ -1,4 +1,4 @@
-import { Eye, FolderOpen, FolderSync, Play, Square } from "lucide-react";
+import { Eye, FolderOpen, FolderSync, Play, Square } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

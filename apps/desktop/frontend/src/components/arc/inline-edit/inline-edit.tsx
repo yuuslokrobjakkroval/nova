@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, us
 import type { ChangeEvent, FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { TargetAndTransition, Variants } from "motion/react";
-import { Check, CircleAlert, Pencil, X } from "lucide-react";
+import { Check, CircleAlert, Pencil, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./inline-edit.module.css";
 

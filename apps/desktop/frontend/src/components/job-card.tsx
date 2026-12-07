@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download } from "lucide-react";
+import { Download } from "@/components/icons";
 import {
   AlertTriangle,
   Ban,
@@ -21,7 +21,7 @@ import {
   X,
   XCircle,
   FolderSync,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {

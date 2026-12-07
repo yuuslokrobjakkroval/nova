@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import type { Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";

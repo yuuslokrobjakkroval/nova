@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Loader2 } from "lucide-react";
+import { KeyRound, Loader2 } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,7 @@ export function LoginPage() {
       <Card className="relative w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <img src="/logo.png" alt="" className="mx-auto mb-2 size-12 rounded-xl" />
-          <CardTitle className="text-xl">Scaler</CardTitle>
+          <CardTitle className="text-xl">Castwell</CardTitle>
           <CardDescription>Sharper tutorial videos for TikTok, YouTube and Discord.</CardDescription>
         </CardHeader>
         <CardContent>

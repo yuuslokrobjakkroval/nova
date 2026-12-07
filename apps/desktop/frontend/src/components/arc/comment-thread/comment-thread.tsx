@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { Transition, Variants } from "motion/react";
-import { Check, ChevronRight, CornerDownRight, RotateCcw, SmilePlus, X } from "lucide-react";
+import { Check, ChevronRight, CornerDownRight, RotateCcw, SmilePlus, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./comment-thread.module.css";
 

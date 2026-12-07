@@ -2,7 +2,7 @@
 // the drawn cursor.
 // The preview mirrors what the renderer (scaler-core render.rs) draws.
 
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "@/components/icons";
 
 import { Label } from "@/components/ui/label";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
@@ -96,7 +96,7 @@ const CURSOR_HELP: Record<CursorSize, string> = {
   xl: "A very big cursor, for small screens and fast moves.",
 };
 
-/** Off / Normal / Large / XL, for recordings made with "Scaler draws the cursor". */
+/** Off / Normal / Large / XL, for recordings made with "the editable cursor". */
 function CursorPicker() {
   const size = useStore((x) => x.settings.cursor_size);
   const set = useStore((x) => x.setSettings);
@@ -121,8 +121,8 @@ function CursorPicker() {
       </div>
       <p className="text-xs text-muted-foreground">
         {own
-          ? "This recording has its cursor in the picture, so it stays as recorded. Record with “Scaler draws the cursor” on to change it."
-          : `${CURSOR_HELP[size]} For recordings made with “Scaler draws the cursor” (Record page); others keep their own.`}
+          ? "This recording has its cursor in the picture, so it stays as recorded. Record with “Editable cursor” on to change it."
+          : `${CURSOR_HELP[size]} For recordings made with “Editable cursor” on (Record page); others keep their own.`}
       </p>
     </div>
   );

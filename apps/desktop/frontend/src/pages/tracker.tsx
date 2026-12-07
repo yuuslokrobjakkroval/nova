@@ -1,4 +1,4 @@
-import { CircleDot, MousePointerClick, Play, Square, Wifi, ZoomIn } from "lucide-react";
+import { CircleDot, MousePointerClick, Play, Square, Wifi, ZoomIn } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,7 +21,7 @@ export interface TrackerLook {
 }
 
 export function trackerLook(running: boolean, ev: TrackerEvent | null): TrackerLook {
-  if (!running || !ev) return { tone: "off", label: "Tracker off", text: "Off. Start it before you record so Scaler knows where to zoom.", live: false };
+  if (!running || !ev) return { tone: "off", label: "Tracker off", text: "Off. Start it before you record so Castwell knows where to zoom.", live: false };
   switch (ev.kind) {
     case "waiting":
       return { tone: "warn", label: "Waiting for OBS", text: `Waiting for OBS at ${ev.url}. Open OBS and turn on Tools → WebSocket Server Settings.`, live: false };
@@ -47,13 +47,13 @@ export function trackerLook(running: boolean, ev: TrackerEvent | null): TrackerL
     case "disconnected":
       return { tone: "warn", label: "OBS not connected", text: `${ev.reason} Retrying every few seconds…`, live: false };
     case "stopped":
-      return { tone: "off", label: "Tracker off", text: "Off. Start it before you record so Scaler knows where to zoom.", live: false };
+      return { tone: "off", label: "Tracker off", text: "Off. Start it before you record so Castwell knows where to zoom.", live: false };
   }
 }
 
 const STEPS = [
   { icon: <Wifi className="size-4" />, title: "Connect to OBS", text: "In OBS: Tools → WebSocket Server Settings → Enable. Copy the password if authentication is on." },
-  { icon: <CircleDot className="size-4" />, title: "Record as usual", text: "While OBS records, Scaler logs where the cursor is, when you click and when you type. Nothing is recorded but positions." },
+  { icon: <CircleDot className="size-4" />, title: "Record as usual", text: "While OBS records, Castwell logs where the cursor is, when you click and when you type. Nothing is recorded but positions." },
   { icon: <ZoomIn className="size-4" />, title: "Auto-zoom", text: "A small .cursor.json lands next to the recording. TikTok exports then zoom in and follow your cursor." },
 ];
 
@@ -154,7 +154,7 @@ export function TrackerPage() {
                 <SettingRow htmlFor="tr-remember" title="Remember the password" hint="Kept on this PC only. Off: you type it once per session.">
                   <Switch id="tr-remember" checked={ui.remember} onCheckedChange={(v) => setUi({ remember: v })} />
                 </SettingRow>
-                <SettingRow htmlFor="tr-auto" title="Start with Scaler" hint="Turn the tracker on whenever the app opens.">
+                <SettingRow htmlFor="tr-auto" title="Start with Castwell" hint="Turn the tracker on whenever the app opens.">
                   <Switch id="tr-auto" checked={ui.trackerAuto} onCheckedChange={(v) => setUi({ trackerAuto: v })} />
                 </SettingRow>
               </div>

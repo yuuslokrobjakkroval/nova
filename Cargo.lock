@@ -4125,6 +4125,7 @@ version = "0.3.7"
 dependencies = [
  "base64 0.23.1",
  "cpal",
+ "png",
  "scaler-core",
  "serde",
  "serde_json",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Upload } from "lucide-react";
+import { Loader2, Upload } from "@/components/icons";
 import { toast } from "sonner";
 
 import {

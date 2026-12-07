@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { ArrowUp, Download, Film, FolderPlus, MousePointerClick, Plus, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Upload, WifiOff, X } from "lucide-react";
+import { ArrowUp, Download, Film, FolderPlus, MousePointerClick, Plus, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Upload, WifiOff, X } from "@/components/icons";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

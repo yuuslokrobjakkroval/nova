@@ -1,6 +1,6 @@
 "use client";
 import type { MouseEvent } from "react";
-import { ChevronRight as NavArrowRight } from "lucide-react";
+import { ChevronRight as NavArrowRight } from "@/components/icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArcLink } from "../lib/arc-provider";
 import { motionTokens } from "../lib/motion-tokens";

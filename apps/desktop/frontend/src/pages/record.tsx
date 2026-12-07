@@ -1,39 +1,45 @@
-// The built-in screen recorder: pick what to record (full screen, an area, a window), the
-// devices on the right, then one big button. A take card shows the last recording.
+// The built-in screen recorder: a live-ish preview of what will be recorded in the middle,
+// Start recording under it, and every setting in one panel on the right. "Source" opens a
+// picker with pictures of each screen and window.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AppWindow,
+  AudioLines,
   Camera,
   CameraOff,
+  Check,
+  ChevronDown,
   Circle,
+  Clapperboard,
   Crop,
   FolderOpen,
-  Upload,
   Loader2,
   Mic,
   MicOff,
   Monitor as MonitorIcon,
+  MousePointer2,
   Play,
   RefreshCw,
   Search,
   Square,
+  Timer,
+  Upload,
   Volume2,
   VolumeX,
-  Clapperboard,
-  AudioLines,
-} from "lucide-react";
+  Film,
+  EyeOff,
+  Download,
+} from "@/components/icons";
+import { invoke } from "@tauri-apps/api/core";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { VoicePicker } from "@/components/pickers";
-import { PageHeader } from "@/components/bits";
 import { backend } from "@/lib/backend";
 import { basename, duration, size } from "@/lib/format";
 import {
@@ -46,7 +52,7 @@ import {
   stopRecording,
   startRecording,
   useRec,
-  type RecMode,
+  type RecPrefs,
   type WindowInfo,
 } from "@/lib/recorder";
 import { addPaths, fail } from "@/lib/store";
@@ -58,11 +64,15 @@ import type { Monitor } from "@/lib/types";
 const NO_MONITORS: Monitor[] = [];
 const NO_WINDOWS: WindowInfo[] = [];
 
+/** A PNG data URL of a screen or a window (scaler-capture thumb.rs), or null. */
+function thumbnail(src: { monitor: number } | { window: string }, width: number): Promise<string | null> {
+  return invoke<string | null>("rec_thumbnail", { ...src, width }).catch(() => null);
+}
+
 export function RecordPage() {
-  const sources = useRec((s) => s.sources);
-  const loading = useRec((s) => s.loading);
   const phase = useRec((s) => s.phase);
-  const [windowsOpen, setWindowsOpen] = useState(false);
+  const sources = useRec((s) => s.sources);
+  const [picker, setPicker] = useState(false);
 
   useEffect(() => {
     if (!useRec.getState().sources) void loadSources();
@@ -71,348 +81,122 @@ export function RecordPage() {
   const busy = phase !== "idle";
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title="Record" description="Record your screen, an area or a window, ready for auto-zoom">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" onClick={() => void loadSources()} disabled={loading || busy} aria-label="Refresh screens and devices">
-              <RefreshCw className={cn(loading && "animate-spin")} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Look again for screens, windows and devices</TooltipContent>
-        </Tooltip>
-      </PageHeader>
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-5xl space-y-5 p-6">
-          <div className={cn("grid gap-5 rounded-2xl border bg-card p-5 lg:grid-cols-[1fr_17rem]", busy && "pointer-events-none opacity-60")}>
-            <section className="min-w-0 space-y-4">
-              <h2 className="text-sm text-muted-foreground">Choose what to record</h2>
-              <ModeCards onWindow={() => setWindowsOpen(true)} />
-              <ModeDetail onWindow={() => setWindowsOpen(true)} />
-            </section>
-            <section className="space-y-3 lg:border-l lg:pl-5">
-              <h2 className="text-sm text-muted-foreground">Devices</h2>
-              <Devices />
-            </section>
-          </div>
-
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <main className="flex min-w-0 flex-1 flex-col items-center overflow-y-auto bg-muted/30 px-8 py-8">
+        <div className="flex w-full max-w-4xl flex-1 flex-col items-center justify-center gap-6">
+          <Stage onPick={() => setPicker(true)} />
           <RecordBar />
-          <Options />
-          <VoiceCard />
           <TakeCard />
           {sources && !sources.nvenc && (
-            <p className="text-xs text-muted-foreground">No NVIDIA encoder was found, so recordings use the CPU (x264). They look the same but use more CPU.</p>
+            <p className="text-center text-xs text-muted-foreground">No NVIDIA encoder was found, so recordings use the CPU (x264). They look the same but use more CPU.</p>
           )}
         </div>
-      </ScrollArea>
-      <WindowPicker open={windowsOpen} onOpenChange={setWindowsOpen} />
+      </main>
+      <aside className={cn("w-[22rem] shrink-0 overflow-y-auto border-l bg-card", busy && "pointer-events-none opacity-60")}>
+        <Panel onPick={() => setPicker(true)} />
+      </aside>
+      <SourcePicker open={picker} onOpenChange={setPicker} />
       <Countdown />
     </div>
   );
 }
 
-// ---- mode cards ------------------------------------------------------------------------
+// ---- what will be recorded ---------------------------------------------------------------
 
-/** Our own small illustrations: a soft gradient "desktop" with the mode drawn on top. */
-function ModeArt({ mode }: { mode: RecMode }) {
-  return (
-    <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-[linear-gradient(135deg,#1e3a8a_0%,#4338ca_45%,#7c3aed_100%)]">
-      <div className="absolute -top-1/3 -left-1/4 size-3/4 rounded-full bg-sky-400/50 blur-2xl" />
-      <div className="absolute -right-1/5 -bottom-1/2 size-3/4 rounded-full bg-fuchsia-400/40 blur-2xl" />
-      {mode === "screen" && <div className="absolute inset-[8%] rounded-md border-2 border-white/80 shadow-[0_0_0_1px_rgba(0,0,0,.15)]" />}
-      {mode === "area" && (
-        <>
-          <div className="absolute inset-0 bg-black/35" />
-          <div className="absolute top-[22%] left-[28%] h-[52%] w-[44%] border-2 border-dashed border-cyan-300 bg-white/10 backdrop-brightness-150">
-            {[
-              "-top-1 -left-1",
-              "-top-1 -right-1",
-              "-bottom-1 -left-1",
-              "-bottom-1 -right-1",
-            ].map((c) => (
-              <span key={c} className={cn("absolute size-1.5 bg-cyan-300", c)} />
-            ))}
-          </div>
-        </>
-      )}
-      {mode === "window" && (
-        <div className="absolute top-[18%] left-[20%] h-[64%] w-[60%] overflow-hidden rounded-md border border-white/40 bg-white/25 shadow-lg backdrop-blur-sm">
-          <div className="flex h-[18%] items-center gap-1 bg-white/40 px-1.5">
-            <span className="size-1 rounded-full bg-white" />
-            <span className="size-1 rounded-full bg-white" />
-            <span className="size-1 rounded-full bg-white" />
-          </div>
-        </div>
-      )}
-    </div>
-  );
+function sourceLabel(p: RecPrefs, monitors: Monitor[]): string {
+  if (p.mode === "area") return p.area ? `Area ${p.area.width} × ${p.area.height}` : "Select an area";
+  if (p.mode === "window") return p.window?.title ?? "Choose a window";
+  return monitors.length > 1 ? `Screen ${(p.monitor ?? 0) + 1}` : "Full screen";
 }
 
-const MODES: { mode: RecMode; label: string; icon: React.ReactNode }[] = [
-  { mode: "screen", label: "Full screen", icon: <MonitorIcon /> },
-  { mode: "area", label: "Custom area", icon: <Crop /> },
-  { mode: "window", label: "Window", icon: <AppWindow /> },
-];
-
-function ModeCards({ onWindow }: { onWindow: () => void }) {
-  const mode = useRec((s) => s.prefs.mode);
-  const setPrefs = useRec((s) => s.setPrefs);
-  const choose = (m: RecMode) => {
-    if (m === "area") void pickArea();
-    else if (m === "window") {
-      setPrefs({ mode: m });
-      if (!useRec.getState().prefs.window) onWindow();
-    } else setPrefs({ mode: m });
-  };
-  return (
-    <div className="grid grid-cols-3 gap-3">
-      {MODES.map((m) => (
-        <button
-          key={m.mode}
-          type="button"
-          onClick={() => choose(m.mode)}
-          aria-pressed={mode === m.mode}
-          className={cn(
-            "group flex flex-col items-center gap-3 rounded-xl border bg-background/40 p-3 pb-3.5 text-sm font-medium transition outline-none hover:bg-accent/50 focus-visible:ring-3 focus-visible:ring-ring/50",
-            mode === m.mode ? "border-primary ring-1 ring-primary" : "border-border",
-          )}
-        >
-          <ModeArt mode={m.mode} />
-          <span className="flex items-center gap-1.5 [&_svg]:size-4 [&_svg]:text-muted-foreground">
-            {m.icon}
-            {m.label}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Under the cards: which monitor, which area, which window. */
-function ModeDetail({ onWindow }: { onWindow: () => void }) {
+/** The preview: a picture of the chosen screen or window, refreshed every few seconds. */
+function Stage({ onPick }: { onPick: () => void }) {
   const prefs = useRec((s) => s.prefs);
   const monitors = useRec((s) => s.sources?.monitors ?? NO_MONITORS);
-  const setPrefs = useRec((s) => s.setPrefs);
+  const phase = useRec((s) => s.phase);
+  const [pic, setPic] = useState<string | null>(null);
 
-  if (prefs.mode === "window")
-    return (
-      <div className="flex items-center gap-3 rounded-xl border border-dashed p-3">
-        <AppWindow className="size-5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 text-sm">
-          {prefs.window ? (
-            <>
-              <div className="truncate font-medium">{prefs.window.title}</div>
-              <div className="truncate text-xs text-muted-foreground">{prefs.window.exe}</div>
-            </>
-          ) : (
-            <span className="text-muted-foreground">No window chosen</span>
-          )}
-        </div>
-        <Button variant="outline" size="sm" onClick={onWindow}>
-          {prefs.window ? "Change" : "Choose window"}
-        </Button>
-      </div>
-    );
+  const monitorIndex = prefs.mode === "area" ? (prefs.area?.monitor ?? prefs.monitor ?? 0) : (prefs.monitor ?? 0);
+  const src = prefs.mode === "window" ? (prefs.window ? { window: prefs.window.hwnd } : null) : monitors.length ? { monitor: monitorIndex } : null;
+  const key = src ? JSON.stringify(src) : "";
 
-  if (prefs.mode === "area")
-    return (
-      <div className="flex items-center gap-3 rounded-xl border border-dashed p-3">
-        <Crop className="size-5 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 text-sm">
-          {prefs.area ? (
-            <>
-              <span className="font-medium tabular-nums">
-                {prefs.area.width} × {prefs.area.height}
-              </span>
-              <span className="text-muted-foreground"> on screen {prefs.area.monitor + 1}</span>
-            </>
-          ) : (
-            <span className="text-muted-foreground">No area selected</span>
-          )}
-        </div>
-        {monitors.length > 1 && (
-          <Select
-            value={String(prefs.area?.monitor ?? prefs.monitor ?? 0)}
-            onValueChange={(v) => {
-              setPrefs({ monitor: Number(v), area: null });
-              void pickArea();
-            }}
-          >
-            <SelectTrigger size="sm" className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {monitors.map((m) => (
-                <SelectItem key={m.index} value={String(m.index)}>
-                  Screen {m.index + 1}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        <Button variant="outline" size="sm" onClick={() => void pickArea()}>
-          {prefs.area ? "Select again" : "Select area"}
-        </Button>
-      </div>
-    );
+  useEffect(() => {
+    setPic(null);
+    if (!key || phase !== "idle") return;
+    const s = JSON.parse(key) as { monitor: number } | { window: string };
+    let live = true;
+    const grab = () => {
+      if (document.visibilityState === "visible") void thumbnail(s, 1280).then((p) => live && setPic(p));
+    };
+    grab();
+    const t = setInterval(grab, 3000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [key, phase]);
 
-  if (monitors.length < 2)
-    return monitors[0] ? (
-      <p className="text-xs text-muted-foreground">
-        Records the whole screen ({monitors[0].rect.width} × {monitors[0].rect.height}).
-      </p>
-    ) : null;
-  return <MonitorMap value={prefs.monitor ?? 0} onChange={(i) => setPrefs({ monitor: i })} />;
-}
+  const m = monitors.find((x) => x.index === monitorIndex);
+  const area = prefs.mode === "area" && prefs.area && m ? prefs.area : null;
 
-/** The monitors laid out as they are arranged in Windows. */
-function MonitorMap({ value, onChange }: { value: number; onChange: (i: number) => void }) {
-  const monitors = useRec((s) => s.sources?.monitors ?? NO_MONITORS);
-  const box = useMemo(() => {
-    const l = Math.min(...monitors.map((m) => m.rect.left)),
-      t = Math.min(...monitors.map((m) => m.rect.top));
-    const r = Math.max(...monitors.map((m) => m.rect.left + m.rect.width)),
-      b = Math.max(...monitors.map((m) => m.rect.top + m.rect.height));
-    return { l, t, w: r - l, h: b - t };
-  }, [monitors]);
   return (
-    <div className="relative mx-auto h-28 w-full max-w-md" style={{ aspectRatio: `${box.w} / ${box.h}`, height: "auto", maxHeight: "8rem" }}>
-      {monitors.map((m) => (
-        <button
-          key={m.index}
-          type="button"
-          onClick={() => onChange(m.index)}
-          className={cn(
-            "absolute grid place-items-center rounded-md border-2 text-xs font-medium transition",
-            value === m.index ? "border-primary bg-primary/15 text-primary" : "border-border bg-muted/50 text-muted-foreground hover:bg-muted",
+    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-neutral-950 shadow-2xl ring-1 ring-black/10">
+      {pic ? (
+        <img src={pic} alt="" className="absolute inset-0 size-full object-contain" draggable={false} />
+      ) : (
+        <button type="button" onClick={onPick} className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/70 transition hover:text-white">
+          {phase === "idle" ? (
+            <>
+              <MonitorIcon className="size-7" />
+              <span className="text-sm font-medium">{src ? "Loading a preview…" : "Choose what to record"}</span>
+              <span className="text-xs text-white/45">A screen, a window or an area</span>
+            </>
+          ) : (
+            <span className="text-sm">Recording…</span>
           )}
+        </button>
+      )}
+      {area && m && pic && (
+        <div
+          className="absolute rounded-sm border-2 border-dashed border-cyan-300 shadow-[0_0_0_9999px_rgba(0,0,0,0.5)]"
           style={{
-            left: `${((m.rect.left - box.l) / box.w) * 100}%`,
-            top: `${((m.rect.top - box.t) / box.h) * 100}%`,
-            width: `calc(${(m.rect.width / box.w) * 100}% - 4px)`,
-            height: `calc(${(m.rect.height / box.h) * 100}% - 4px)`,
+            left: `${(area.x / m.rect.width) * 100}%`,
+            top: `${(area.y / m.rect.height) * 100}%`,
+            width: `${(area.width / m.rect.width) * 100}%`,
+            height: `${(area.height / m.rect.height) * 100}%`,
           }}
-        >
-          <span>
-            Screen {m.index + 1}
-            {m.primary && <span className="block text-[10px] font-normal opacity-70">main</span>}
-          </span>
-        </button>
-      ))}
+        />
+      )}
+      <button
+        type="button"
+        onClick={onPick}
+        className="absolute top-3 left-3 flex max-w-[70%] items-center gap-2 rounded-full bg-black/65 px-3 py-1.5 text-xs font-medium text-white backdrop-blur transition hover:bg-black/80"
+      >
+        <span className={cn("size-2 shrink-0 rounded-full", phase === "recording" ? "animate-pulse bg-red-500" : "bg-red-500/80")} />
+        <span className="truncate">{sourceLabel(prefs, monitors)}</span>
+        <ChevronDown className="size-3.5 shrink-0 opacity-70" />
+      </button>
+      <div className="absolute bottom-3 left-3 flex gap-1.5">
+        <StageChip on={!!prefs.microphone} icon={prefs.microphone ? <Mic /> : <MicOff />} label={prefs.microphone ?? "No microphone"} />
+        <StageChip on={prefs.systemAudio} icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />} label={prefs.systemAudio ? "System sound" : "No system sound"} />
+        <StageChip on={!!prefs.camera} icon={prefs.camera ? <Camera /> : <CameraOff />} label={prefs.camera ?? "No camera"} />
+      </div>
     </div>
   );
 }
 
-// ---- devices ---------------------------------------------------------------------------
-
-function DeviceRow({
-  on,
-  iconOn,
-  iconOff,
-  label,
-  onToggle,
-  children,
-}: {
-  on: boolean;
-  iconOn: React.ReactNode;
-  iconOff: React.ReactNode;
-  label: string;
-  onToggle: () => void;
-  children: React.ReactNode;
-}) {
+function StageChip({ on, icon, label }: { on: boolean; icon: React.ReactNode; label: string }) {
   return (
-    <div className="flex items-center gap-2">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label={label}
-            aria-pressed={on}
-            className={cn(
-              "relative grid size-9 shrink-0 place-items-center rounded-lg border transition [&_svg]:size-4",
-              on ? "border-primary/40 bg-primary/10 text-primary" : "bg-muted/40 text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {on ? iconOn : iconOff}
-            {on && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-primary" />}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={cn("grid size-8 place-items-center rounded-full bg-black/65 backdrop-blur [&_svg]:size-4", on ? "text-white" : "text-white/40")}>{icon}</span>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
-function DeviceSelect({ value, options, onChange, none }: { value: string | null; options: string[]; onChange: (v: string | null) => void; none: string }) {
-  return (
-    <Select value={value ?? "__none"} onValueChange={(v) => onChange(v === "__none" ? null : v)}>
-      <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="__none">{none}</SelectItem>
-        {options.map((o) => (
-          <SelectItem key={o} value={o}>
-            {o}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-function Devices() {
-  const prefs = useRec((s) => s.prefs);
-  const setPrefs = useRec((s) => s.setPrefs);
-  const d = useRec((s) => s.sources?.devices);
-  const mics = d?.microphones ?? [];
-  const cams = d?.cameras ?? [];
-
-  return (
-    <div className="space-y-2.5">
-      <DeviceRow
-        on={!!prefs.camera}
-        iconOn={<Camera />}
-        iconOff={<CameraOff />}
-        label={prefs.camera ? "Camera on (bottom-right of the video)" : "Camera off"}
-        onToggle={() => setPrefs({ camera: prefs.camera ? null : (cams[0] ?? null) })}
-      >
-        <DeviceSelect value={prefs.camera} options={cams} onChange={(camera) => setPrefs({ camera })} none="No camera" />
-      </DeviceRow>
-      <DeviceRow
-        on={!!prefs.microphone}
-        iconOn={<Mic />}
-        iconOff={<MicOff />}
-        label={prefs.microphone ? "Microphone on" : "Microphone off"}
-        onToggle={() => setPrefs({ microphone: prefs.microphone ? null : (mics[0] ?? null) })}
-      >
-        <DeviceSelect value={prefs.microphone} options={mics} onChange={(microphone) => setPrefs({ microphone })} none="No microphone" />
-      </DeviceRow>
-      <DeviceRow
-        on={prefs.systemAudio}
-        iconOn={<Volume2 />}
-        iconOff={<VolumeX />}
-        label={prefs.systemAudio ? "System sound on" : "System sound off"}
-        onToggle={() => setPrefs({ systemAudio: !prefs.systemAudio })}
-      >
-        <Select value={prefs.systemAudio ? "on" : "off"} onValueChange={(v) => setPrefs({ systemAudio: v === "on" })}>
-          <SelectTrigger className="w-full min-w-0 [&>span]:truncate">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="off">No system sound</SelectItem>
-            <SelectItem value="on">{d?.speaker ? `${d.speaker}` : "System sound"}</SelectItem>
-          </SelectContent>
-        </Select>
-      </DeviceRow>
-      <p className="pt-1 text-xs leading-relaxed text-muted-foreground">System sound is what your speakers or headphones play: app sounds, videos, calls.</p>
-    </div>
-  );
-}
-
-// ---- the big button --------------------------------------------------------------------
+// ---- start / stop ------------------------------------------------------------------------
 
 function RecordBar() {
   const phase = useRec((s) => s.phase);
@@ -424,7 +208,7 @@ function RecordBar() {
 
   if (phase === "recording" || phase === "starting" || phase === "finishing")
     return (
-      <div className="flex items-center gap-4 rounded-2xl border border-tiktok/30 bg-tiktok/5 p-4">
+      <div className="flex w-full max-w-md items-center gap-4 rounded-2xl border border-tiktok/30 bg-card p-4 shadow-sm">
         <span className="relative flex size-3">
           <span className="absolute inset-0 animate-ping rounded-full bg-tiktok opacity-60" />
           <span className="relative size-3 rounded-full bg-tiktok" />
@@ -432,7 +216,7 @@ function RecordBar() {
         <div className="flex-1">
           <div className="text-2xl font-semibold tabular-nums">{duration(elapsed)}</div>
           <div className="text-xs text-muted-foreground">
-            {phase === "finishing" ? "Saving the recording…" : phase === "starting" ? "Starting…" : `${size(bytes)} · press ${HOTKEY_LABEL} to stop from anywhere`}
+            {phase === "finishing" ? "Saving the recording…" : phase === "starting" ? "Starting…" : `${size(bytes)} · ${HOTKEY_LABEL} stops it from anywhere`}
           </div>
         </div>
         <Button size="lg" variant="destructive" onClick={() => void stopRecording()} disabled={phase === "finishing"}>
@@ -443,49 +227,152 @@ function RecordBar() {
     );
 
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">{why ?? summary(prefs)}</div>
-        <div className="text-xs text-muted-foreground">
-          Or press <kbd className="rounded border bg-muted px-1 font-sans text-[11px]">{HOTKEY_LABEL}</kbd> anywhere to start and stop
-        </div>
-      </div>
-      <Button size="lg" className="h-11 gap-2 rounded-full bg-tiktok px-6 text-white hover:bg-tiktok/90" disabled={!!why || !ready || phase !== "idle"} onClick={() => void startRecording()}>
+    <div className="flex flex-col items-center gap-2.5">
+      <Button
+        size="lg"
+        className="h-12 gap-2.5 rounded-full bg-tiktok px-8 text-base text-white shadow-lg shadow-tiktok/25 hover:bg-tiktok/90"
+        disabled={!!why || !ready || phase !== "idle"}
+        onClick={() => void startRecording()}
+      >
         <Circle className="fill-current" /> Start recording
       </Button>
+      <p className="text-center text-xs text-muted-foreground">
+        {why ?? (
+          <>
+            Or press <kbd className="rounded border bg-muted px-1 font-sans text-[11px]">{HOTKEY_LABEL}</kbd> anywhere to start and stop.
+            {prefs.minimize && " Castwell steps aside; a small bar keeps the timer."}
+          </>
+        )}
+      </p>
     </div>
   );
 }
 
-function summary(p: ReturnType<typeof useRec.getState>["prefs"]): string {
-  const what = p.mode === "screen" ? "the full screen" : p.mode === "area" ? "the selected area" : (p.window?.title ?? "a window");
-  const with_ = [p.microphone && "microphone", p.systemAudio && "system sound", p.camera && "camera"].filter(Boolean);
-  return `Records ${what}${with_.length ? ` with ${with_.join(", ").replace(/, ([^,]*)$/, " and $1")}` : ", no sound"} at ${p.fps} fps`;
+// ---- the settings panel ------------------------------------------------------------------
+
+function Row({ icon, title, hint, children, below }: { icon: React.ReactNode; title: string; hint?: string; children?: React.ReactNode; below?: React.ReactNode }) {
+  return (
+    <div className="space-y-2 border-b px-5 py-3.5 last:border-b-0">
+      <div className="flex items-center gap-3">
+        <span className="text-muted-foreground [&_svg]:size-[18px]">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">{title}</div>
+          {hint && <div className="truncate text-xs text-muted-foreground">{hint}</div>}
+        </div>
+        {children}
+      </div>
+      {below}
+    </div>
+  );
 }
 
-// ---- options ---------------------------------------------------------------------------
+/** A small On / Off pill. */
+function Pill({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={cn(
+        "h-7 min-w-12 shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition",
+        on ? "border-primary/40 bg-primary/12 text-primary hover:bg-primary/20" : "bg-background text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {on ? "On" : "Off"}
+    </button>
+  );
+}
 
-function Options() {
+function DeviceSelect({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger size="sm" className="ml-[30px] w-[calc(100%-30px)] min-w-0 [&>span]:truncate">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((o) => (
+          <SelectItem key={o} value={o}>
+            {o}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Panel({ onPick }: { onPick: () => void }) {
   const prefs = useRec((s) => s.prefs);
   const setPrefs = useRec((s) => s.setPrefs);
-  const defaultFolder = useRec((s) => s.sources?.folder ?? null);
-  const folder = prefs.folder ?? defaultFolder;
-
-  const row = (title: string, hint: string, control: React.ReactNode) => (
-    <div className="flex items-center gap-4 py-2.5">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">{title}</div>
-        <div className="text-xs text-muted-foreground">{hint}</div>
-      </div>
-      {control}
-    </div>
-  );
+  const sources = useRec((s) => s.sources);
+  const loading = useRec((s) => s.loading);
+  const d = sources?.devices;
+  const mics = d?.microphones ?? [];
+  const cams = d?.cameras ?? [];
+  const folder = prefs.folder ?? sources?.folder ?? null;
+  const SourceIcon = prefs.mode === "area" ? Crop : prefs.mode === "window" ? AppWindow : MonitorIcon;
 
   return (
-    <div className="divide-y rounded-2xl border bg-card px-5 py-1.5">
-      {row(
-        "Frame rate",
-        "30 fps is smooth for tutorials and keeps files small; 60 fps for fast motion.",
+    <div className="flex flex-col">
+      <div className="flex items-center justify-between px-5 pt-5 pb-2">
+        <h2 className="text-sm font-semibold">Recording</h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" onClick={() => void loadSources()} disabled={loading} aria-label="Look again for screens, windows and devices">
+              <RefreshCw className={cn(loading && "animate-spin")} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Look again for screens, windows and devices</TooltipContent>
+        </Tooltip>
+      </div>
+
+      <Row icon={<SourceIcon />} title="Source">
+        <Button variant="outline" size="sm" className="max-w-40 justify-between gap-1.5" onClick={onPick}>
+          <span className="truncate">{sourceLabel(prefs, sources?.monitors ?? NO_MONITORS)}</span>
+          <ChevronDown className="opacity-60" />
+        </Button>
+      </Row>
+
+      <Row icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />} title="System sound" hint={prefs.systemAudio ? (d?.speaker ?? "What your speakers play") : "Apps, videos and calls"}>
+        <Pill label="System sound" on={prefs.systemAudio} onChange={(systemAudio) => setPrefs({ systemAudio })} />
+      </Row>
+
+      <Row
+        icon={prefs.microphone ? <Mic /> : <MicOff />}
+        title="Microphone"
+        hint={mics.length ? undefined : "No microphone found"}
+        below={prefs.microphone && mics.length > 1 && <DeviceSelect value={prefs.microphone} options={mics} onChange={(microphone) => setPrefs({ microphone })} />}
+      >
+        <Pill label="Microphone" on={!!prefs.microphone} onChange={(on) => setPrefs({ microphone: on ? (mics[0] ?? null) : null })} />
+      </Row>
+
+      <Row
+        icon={prefs.camera ? <Camera /> : <CameraOff />}
+        title="Camera"
+        hint={cams.length ? (prefs.camera ? "Bottom-right of the video" : undefined) : "No camera found"}
+        below={prefs.camera && cams.length > 1 && <DeviceSelect value={prefs.camera} options={cams} onChange={(camera) => setPrefs({ camera })} />}
+      >
+        <Pill label="Camera" on={!!prefs.camera} onChange={(on) => setPrefs({ camera: on ? (cams[0] ?? null) : null })} />
+      </Row>
+
+      <Row icon={<MousePointer2 />} title="Editable cursor" hint="Drawn smoothly later, any size or none">
+        <Pill label="Editable cursor" on={prefs.drawCursor} onChange={(drawCursor) => setPrefs({ drawCursor })} />
+      </Row>
+
+      <Row icon={<Timer />} title="Countdown" hint="3, 2, 1 before it starts">
+        <Pill label="Countdown" on={prefs.countdown} onChange={(countdown) => setPrefs({ countdown })} />
+      </Row>
+
+      <Row icon={<EyeOff />} title="Hide while recording" hint="A small bar keeps the timer and Stop">
+        <Pill label="Hide while recording" on={prefs.minimize} onChange={(minimize) => setPrefs({ minimize })} />
+      </Row>
+
+      <Row icon={<Download />} title="Export when I stop" hint="With your export settings">
+        <Pill label="Export when I stop" on={prefs.autoQueue} onChange={(autoQueue) => setPrefs({ autoQueue })} />
+      </Row>
+
+      <Row icon={<Film />} title="Frame rate" hint="60 for fast motion">
         <SegmentedControl
           label="Frame rate"
           options={[
@@ -494,28 +381,11 @@ function Options() {
           ]}
           value={String(prefs.fps)}
           onValueChange={(v) => setPrefs({ fps: Number(v) as 30 | 60 })}
-        />,
-      )}
-      {row(
-        "Scaler draws the cursor",
-        "Records without the cursor, then draws a smooth one in the size you pick in Look (or none). The saved file itself has no cursor.",
-        <Switch checked={prefs.drawCursor} onCheckedChange={(drawCursor) => setPrefs({ drawCursor })} />,
-      )}
-      {row("Countdown", "3, 2, 1 before recording starts.", <Switch checked={prefs.countdown} onCheckedChange={(countdown) => setPrefs({ countdown })} />)}
-      {row(
-        "Hide Scaler while recording",
-        "A small bar with the timer and Stop stays on top. It never shows in the recording.",
-        <Switch checked={prefs.minimize} onCheckedChange={(minimize) => setPrefs({ minimize })} />,
-      )}
-      {row(
-        "Export when I stop",
-        "Process each new recording with your export settings straight away.",
-        <Switch checked={prefs.autoQueue} onCheckedChange={(autoQueue) => setPrefs({ autoQueue })} />,
-      )}
-      {row(
-        "Save recordings in",
-        folder ?? "Choose a folder",
-        <div className="flex gap-1.5">
+        />
+      </Row>
+
+      <Row icon={<FolderOpen />} title="Recordings folder" hint={folder ?? "Choose a folder"}>
+        <div className="flex gap-1">
           {folder && (
             <Button variant="ghost" size="sm" onClick={() => backend.openPath(folder).catch(fail)}>
               Open
@@ -529,25 +399,199 @@ function Options() {
               if (f) setPrefs({ folder: f });
             }}
           >
-            <FolderOpen /> Change
+            Change
           </Button>
-        </div>,
-      )}
+        </div>
+      </Row>
+
+      <div className="space-y-3 border-t px-5 py-4">
+        <div className="flex items-center gap-2">
+          <AudioLines className="size-4 text-primary" />
+          <h3 className="text-sm font-medium">Voice</h3>
+        </div>
+        <p className="text-xs text-muted-foreground">Applied when you export. The recording keeps your microphone as it was.</p>
+        <VoicePicker />
+      </div>
     </div>
   );
 }
 
-/** What happens to the microphone: the same settings as Export, here where you record. */
-function VoiceCard() {
+// ---- the source picker -------------------------------------------------------------------
+
+type Tab = "screens" | "windows";
+type Choice = { kind: "screen"; index: number } | { kind: "window"; w: WindowInfo } | { kind: "area" };
+
+function SourcePicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const monitors = useRec((s) => s.sources?.monitors ?? NO_MONITORS);
+  const windows = useRec((s) => s.sources?.windows ?? NO_WINDOWS);
+  const prefs = useRec((s) => s.prefs);
+  const setPrefs = useRec((s) => s.setPrefs);
+  const [tab, setTab] = useState<Tab>("screens");
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    setQ("");
+    setTab(prefs.mode === "window" ? "windows" : "screens");
+    setChoice(null);
+    void refreshWindows();
+    // Only when it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const selected = (c: Choice) =>
+    choice
+      ? JSON.stringify(c.kind === "window" ? c.w.hwnd : c) === JSON.stringify(choice.kind === "window" ? choice.w.hwnd : choice)
+      : c.kind === "screen"
+        ? prefs.mode === "screen" && (prefs.monitor ?? 0) === c.index
+        : c.kind === "window"
+          ? prefs.mode === "window" && prefs.window?.hwnd === c.w.hwnd
+          : prefs.mode === "area";
+
+  const confirm = (c: Choice | null = choice) => {
+    if (!c) return onOpenChange(false);
+    if (c.kind === "screen") setPrefs({ mode: "screen", monitor: c.index });
+    else if (c.kind === "window") setPrefs({ mode: "window", window: { hwnd: c.w.hwnd, title: c.w.title, exe: c.w.exe } });
+    onOpenChange(false);
+    if (c.kind === "area") void pickArea();
+  };
+
+  const shown = windows.filter((w) => !q || `${w.title} ${w.exe}`.toLowerCase().includes(q.toLowerCase()));
+
   return (
-    <section className="space-y-3 rounded-2xl border bg-card p-5">
-      <div className="flex items-center gap-2">
-        <AudioLines className="size-4 text-primary" />
-        <h2 className="text-sm font-medium">Voice</h2>
-        <span className="ml-auto text-xs text-muted-foreground">Applied when you export. The recording keeps your microphone as it was.</span>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85vh] min-w-0 flex-col gap-4 p-4 sm:max-w-3xl" aria-describedby={undefined}>
+        <DialogTitle className="sr-only">Choose what to record</DialogTitle>
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 pr-10">
+          {(["screens", "windows"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={cn("rounded-lg py-2 text-sm font-medium transition", tab === t ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground")}
+            >
+              {t === "screens" ? `Screens (${monitors.length})` : `Windows (${windows.length})`}
+            </button>
+          ))}
+        </div>
+
+        {tab === "windows" && (
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search windows" className="pl-8" />
+          </div>
+        )}
+
+        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 [scrollbar-width:thin]">
+          <div className="grid grid-cols-2 gap-3 pb-1 sm:grid-cols-3">
+            {tab === "screens" ? (
+              <>
+                {monitors.map((m) => {
+                  const c: Choice = { kind: "screen", index: m.index };
+                  return (
+                    <SourceCard
+                      key={m.index}
+                      src={{ monitor: m.index }}
+                      title={`Screen ${m.index + 1}`}
+                      hint={`${m.rect.width} × ${m.rect.height}${m.primary ? " · main" : ""}`}
+                      on={selected(c)}
+                      onClick={() => setChoice(c)}
+                      onPick={() => confirm(c)}
+                    />
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setChoice({ kind: "area" })}
+                  onDoubleClick={() => confirm({ kind: "area" })}
+                  className={cn(
+                    "flex flex-col overflow-hidden rounded-xl border-2 bg-card text-left transition hover:border-primary/50",
+                    selected({ kind: "area" }) ? "border-primary" : "border-transparent ring-1 ring-border",
+                  )}
+                >
+                  <div className="grid aspect-video place-items-center bg-muted">
+                    <div className="grid h-1/2 w-1/2 place-items-center rounded border-2 border-dashed border-primary/70 text-primary">
+                      <Crop className="size-5" />
+                    </div>
+                  </div>
+                  <CardLabel title="Select an area…" hint="Drag out part of a screen" on={selected({ kind: "area" })} />
+                </button>
+              </>
+            ) : (
+              shown.map((w) => {
+                const c: Choice = { kind: "window", w };
+                return (
+                  <SourceCard
+                    key={w.hwnd}
+                    src={{ window: w.hwnd }}
+                    title={w.title}
+                    hint={w.minimized ? "Minimized, restored when recording" : w.exe || "unknown app"}
+                    on={selected(c)}
+                    onClick={() => setChoice(c)}
+                    onPick={() => confirm(c)}
+                  />
+                );
+              })
+            )}
+          </div>
+          {tab === "windows" && !shown.length && <p className="p-8 text-center text-sm text-muted-foreground">No windows found.</p>}
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button disabled={!choice} onClick={() => confirm()}>
+            Select
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SourceCard({ src, title, hint, on, onClick, onPick }: { src: { monitor: number } | { window: string }; title: string; hint: string; on: boolean; onClick: () => void; onPick: () => void }) {
+  const [pic, setPic] = useState<string | null | undefined>(undefined);
+  const key = JSON.stringify(src);
+  const load = useCallback(() => {
+    void thumbnail(JSON.parse(key), 480).then(setPic);
+  }, [key]);
+  useEffect(load, [load]);
+  const Fallback = "window" in src ? AppWindow : MonitorIcon;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onDoubleClick={onPick}
+      title={title}
+      className={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-card text-left transition hover:border-primary/50", on ? "border-primary" : "border-transparent ring-1 ring-border")}
+    >
+      <div className="relative grid aspect-video place-items-center overflow-hidden bg-neutral-900">
+        {pic ? (
+          <img src={pic} alt="" className="size-full object-contain" draggable={false} />
+        ) : pic === undefined ? (
+          <Loader2 className="size-5 animate-spin text-white/40" />
+        ) : (
+          <Fallback className="size-7 text-white/40" />
+        )}
       </div>
-      <VoicePicker />
-    </section>
+      <CardLabel title={title} hint={hint} on={on} />
+    </button>
+  );
+}
+
+function CardLabel({ title, hint, on }: { title: string; hint: string; on: boolean }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5 px-3 py-2.5">
+      <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40")}>
+        {on && <Check className="size-3" strokeWidth={3} />}
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium">{title}</div>
+        <div className="truncate text-[11px] text-muted-foreground">{hint}</div>
+      </div>
+    </div>
   );
 }
 
@@ -557,8 +601,8 @@ function TakeCard() {
   const last = useRec((s) => s.last);
   if (!last) return null;
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4 animate-in fade-in-0 slide-in-from-bottom-2">
-      <div className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+    <div className="flex w-full flex-wrap items-center gap-4 rounded-2xl border bg-card p-4 animate-in fade-in-0 slide-in-from-bottom-2">
+      <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
         <Play className="size-5" />
       </div>
       <div className="min-w-0 flex-1">
@@ -583,71 +627,6 @@ function TakeCard() {
         </Button>
       </div>
     </div>
-  );
-}
-
-// ---- window picker -----------------------------------------------------------------------
-
-function WindowPicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const windows = useRec((s) => s.sources?.windows ?? NO_WINDOWS);
-  const current = useRec((s) => s.prefs.window?.hwnd);
-  const setPrefs = useRec((s) => s.setPrefs);
-  const [q, setQ] = useState("");
-
-  useEffect(() => {
-    if (open) {
-      setQ("");
-      void refreshWindows();
-    }
-  }, [open]);
-
-  const shown = windows.filter((w) => !q || `${w.title} ${w.exe}`.toLowerCase().includes(q.toLowerCase()));
-  const choose = (w: WindowInfo) => {
-    setPrefs({ mode: "window", window: { hwnd: w.hwnd, title: w.title, exe: w.exe } });
-    onOpenChange(false);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-0 sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Choose a window</DialogTitle>
-          <DialogDescription>Only this window is recorded, even when others cover it.</DialogDescription>
-        </DialogHeader>
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search windows" className="pl-8" autoFocus />
-          </div>
-          <Button variant="outline" size="icon" onClick={() => void refreshWindows()} aria-label="Refresh">
-            <RefreshCw />
-          </Button>
-        </div>
-        {/* A plain scroller: the scroll-area component's inner table lets long titles push the dialog wider. */}
-        <div className="h-80 min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border [scrollbar-width:thin]">
-          <div className="p-1">
-            {shown.map((w) => (
-              <button
-                key={w.hwnd}
-                type="button"
-                onClick={() => choose(w)}
-                className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent", current === w.hwnd && "bg-primary/10")}
-              >
-                <AppWindow className="size-4 shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm">{w.title}</div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {w.exe || "unknown app"}
-                    {w.minimized && " · minimized, will be restored"}
-                  </div>
-                </div>
-              </button>
-            ))}
-            {!shown.length && <p className="p-6 text-center text-sm text-muted-foreground">No windows found.</p>}
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }
 

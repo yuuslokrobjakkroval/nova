@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from "motion/react";
 import type { AnimationPlaybackControls, MotionValue, Transition, Variants } from "motion/react";
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert, LoaderCircle } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./confirm-morph.module.css";
 

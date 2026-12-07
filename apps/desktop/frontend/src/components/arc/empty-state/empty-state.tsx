@@ -2,7 +2,7 @@
 
 import { isValidElement, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion, type AnimationPlaybackControls, type HTMLMotionProps, type MotionProps, type TargetAndTransition, type Transition } from "motion/react";
-import { Folder } from "lucide-react";
+import { Folder } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./empty-state.module.css";
 

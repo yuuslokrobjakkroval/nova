@@ -11,6 +11,8 @@ pub mod input;
 #[cfg(windows)]
 pub mod screen;
 #[cfg(windows)]
+pub mod thumb;
+#[cfg(windows)]
 pub mod tracker;
 
 pub use recorder::{Recorder, Sample};

@@ -4,7 +4,7 @@ import { useEffect, useId, useReducer, useRef, useState, useSyncExternalStore } 
 import type { KeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import type { Transition, Variants } from "motion/react";
-import { ArrowRight, ChevronUp } from "lucide-react";
+import { ArrowRight, ChevronUp } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./onboarding-checklist.module.css";
 

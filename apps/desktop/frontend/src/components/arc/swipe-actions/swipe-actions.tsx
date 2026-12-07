@@ -5,7 +5,7 @@ import type { CSSProperties, Dispatch, MouseEvent as ReactMouseEvent, PointerEve
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import type { AnimationPlaybackControls, MotionValue } from "motion/react";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./swipe-actions.module.css";
 

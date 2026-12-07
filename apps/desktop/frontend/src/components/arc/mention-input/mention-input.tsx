@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useId, useImperativeHandle, useLayoutEffect, u
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, UIEvent } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
-import { Hash } from "lucide-react";
+import { Hash } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./mention-input.module.css";
 

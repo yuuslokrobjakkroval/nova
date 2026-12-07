@@ -49,6 +49,21 @@ pub fn rec_windows() -> Vec<WindowInfo> {
     screen::windows()
 }
 
+/// A small picture of a screen (`monitor`) or a window (`window`, its handle) for the
+/// source picker: a PNG data URL, or None (minimized window, nothing to copy).
+#[tauri::command]
+pub async fn rec_thumbnail(monitor: Option<usize>, window: Option<String>, width: Option<u32>) -> Option<String> {
+    let w = width.unwrap_or(480).clamp(64, 1280);
+    tauri::async_runtime::spawn_blocking(move || match (monitor, window) {
+        (Some(i), _) => input::monitors().get(i).and_then(|m| scaler_capture::thumb::monitor(m.rect, w)),
+        (None, Some(h)) => h.parse().ok().and_then(|h| scaler_capture::thumb::window(h, w)),
+        _ => None,
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[derive(Serialize)]
 pub struct RecStatus {
     running: bool,
@@ -169,7 +184,7 @@ fn open_hud(handle: &AppHandle, monitor: Option<usize>) -> tauri::Result<()> {
         .or(monitors.first())
         .copied();
     let w = crate::dev_args(WebviewWindowBuilder::new(handle, "hud", WebviewUrl::default()))
-        .title("Scaler recording")
+        .title("Castwell recording")
         .initialization_script("window.__SCALER_VIEW__ = 'hud';")
         .decorations(false)
         .transparent(true)

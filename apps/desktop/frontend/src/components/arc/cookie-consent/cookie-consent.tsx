@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion } from "motion/react";
 import type { Transition, Variants } from "motion/react";
-import { Cookie, X } from "lucide-react";
+import { Cookie, X } from "@/components/icons";
 import Button from "../button/button";
 import { Switch } from "../switch/switch";
 import { motionTokens } from "../lib/motion-tokens";

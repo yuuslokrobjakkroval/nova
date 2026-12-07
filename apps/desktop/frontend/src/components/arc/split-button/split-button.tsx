@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { TargetAndTransition } from "motion/react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./split-button.module.css";
 

@@ -1,4 +1,4 @@
-import { Circle, Clapperboard, Cpu, ListVideo, Loader2, Moon, Server, Sparkles, Sun } from "lucide-react";
+import { Circle, Clapperboard, Cpu, ListVideo, Loader2, Moon, Server, Sparkles, Sun } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -109,7 +109,7 @@ function Brand() {
     <div className="flex items-center gap-2.5">
       <img src="/logo.png" alt="" className="size-8 rounded-lg" />
       <div className="leading-tight">
-        <div className="text-sm font-semibold tracking-tight">Scaler</div>
+        <div className="text-sm font-semibold tracking-tight">Castwell</div>
         <div className="text-[11px] text-sidebar-foreground/50">Sharper tutorial videos</div>
       </div>
     </div>
@@ -162,7 +162,7 @@ export function AppSidebar() {
                   ? "Click to install and restart"
                   : update.total
                     ? `${Math.round((update.downloaded / update.total) * 100)}%`
-                    : "Scaler restarts by itself"}
+                    : "Castwell restarts by itself"}
               </span>
             </span>
           </button>

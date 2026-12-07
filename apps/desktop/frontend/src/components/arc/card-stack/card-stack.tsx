@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
 import type { MotionValue } from "motion/react";
-import { Check, RotateCcw, X } from "lucide-react";
+import { Check, RotateCcw, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./card-stack.module.css";
 

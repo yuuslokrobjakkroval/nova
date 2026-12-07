@@ -1,6 +1,6 @@
 // Desktop: exports run in the background; this drawer shows them (the queue, without a page).
 
-import { Loader2, Trash2, Upload } from "lucide-react";
+import { Loader2, Trash2, Upload } from "@/components/icons";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";

@@ -20,7 +20,7 @@ import {
   Volume2,
   VolumeX,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 
 import { on, errorText } from "@/lib/backend";
 import { HOTKEY_LABEL, blocker, loadSources, pickArea, refreshWindows, startRecording, stopRecording, useRec } from "@/lib/recorder";
@@ -187,10 +187,10 @@ export function LaunchBar() {
         <div data-tauri-drag-region className="grid h-full cursor-grab place-items-center px-0.5 text-white/35" title="Drag to move">
           <GripVertical className="pointer-events-none size-4" />
         </div>
-        <IconButton title="Quit Scaler" onClick={() => void bar.quit()}>
+        <IconButton title="Quit Castwell" onClick={() => void bar.quit()}>
           <X />
         </IconButton>
-        <IconButton title="Open Scaler (edit, export, settings)" onClick={() => void bar.openApp()}>
+        <IconButton title="Open Castwell (edit, export, settings)" onClick={() => void bar.openApp()}>
           <Maximize2 />
         </IconButton>
         <Divider />

@@ -2,7 +2,7 @@
 import { forwardRef, useId, useRef } from "react";
 import type { InputHTMLAttributes } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Search, X as Xmark } from "lucide-react";
+import { Search, X as Xmark } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./search-field.module.css";
 export interface SearchFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> { label: string; value: string; onValueChange: (value: string) => void }

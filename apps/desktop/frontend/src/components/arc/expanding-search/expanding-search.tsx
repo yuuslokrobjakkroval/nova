@@ -5,7 +5,7 @@ import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useReducedMotion } from "motion/react";
 import type { MotionValue } from "motion/react";
-import { Search, X } from "lucide-react";
+import { Search, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./expanding-search.module.css";
 

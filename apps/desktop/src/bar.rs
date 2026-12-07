@@ -46,7 +46,7 @@ pub fn open(handle: &AppHandle) -> tauri::Result<()> {
         return w.set_focus();
     }
     let w = crate::dev_args(WebviewWindowBuilder::new(handle, LABEL, WebviewUrl::default()))
-        .title("Scaler")
+        .title("Castwell")
         .initialization_script("window.__SCALER_VIEW__ = 'bar';")
         .decorations(false)
         .transparent(true)

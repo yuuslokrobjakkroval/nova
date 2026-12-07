@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useEffect, useId, useMemo, useRef, useState, u
 import type { HTMLAttributes, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
-import { RotateCcw, Search, X } from "lucide-react";
+import { RotateCcw, Search, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./shortcut-recorder.module.css";
 

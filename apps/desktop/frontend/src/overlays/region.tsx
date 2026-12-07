@@ -2,7 +2,7 @@
 // Enter or "Use this area" confirms, Esc cancels. Sizes are reported in physical pixels.
 
 import { useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, X } from "@/components/icons";
 
 import { rec } from "@/lib/recorder";
 

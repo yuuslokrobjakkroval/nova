@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
-import { Check, Download, Eraser, Play, Redo2, Square, Undo2, X } from "lucide-react";
+import { Check, Download, Eraser, Play, Redo2, Square, Undo2, X } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./signature-pad.module.css";
 

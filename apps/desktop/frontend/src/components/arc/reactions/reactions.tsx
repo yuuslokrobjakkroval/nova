@@ -5,8 +5,8 @@ import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { AnimatePresence, LayoutGroup, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { AnimationPlaybackControls, TargetAndTransition, Transition, Variants } from "motion/react";
-import { Check, SmilePlus, X } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { Check, SmilePlus, X } from "@/components/icons";
+import type { LucideIcon } from "@/components/icons";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./reactions.module.css";
 
