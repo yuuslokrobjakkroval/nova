@@ -9,7 +9,10 @@ use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HD
 use windows_sys::Win32::Media::timeBeginPeriod;
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-use windows_sys::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo, IDC_HAND, IDC_IBEAM, LoadCursorW};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CURSOR_SHOWING, CURSORINFO, GA_ROOT, GetAncestor, GetCursorInfo, GetWindowThreadProcessId, IDC_HAND, IDC_IBEAM, LoadCursorW, WindowFromPoint,
+};
 
 use crate::recorder::Sample;
 
@@ -95,6 +98,8 @@ impl Poller {
             Shape::Arrow
         };
         let buttons = Self::down(0x01) as u8 | (Self::down(0x02) as u8) << 1;
+        // Pressing on Castwell itself (the recording bar's Stop, ...) is not part of the video.
+        let own = buttons != 0 && own_window_at(p);
         // Any keyboard key (0x08 and up; 0x01-0x07 are mouse buttons) newly pressed?
         let mut key_pressed = false;
         for vk in 0x08..=0xFE {
@@ -104,7 +109,21 @@ impl Poller {
             }
             self.keys_down[vk as usize] = now;
         }
-        Some(Sample { x: p.x, y: p.y, buttons, key_pressed, shape })
+        Some(Sample { x: p.x, y: p.y, buttons, key_pressed, shape, own })
+    }
+}
+
+/// Whether the window under `p` belongs to this app.
+fn own_window_at(p: POINT) -> bool {
+    unsafe {
+        let h = WindowFromPoint(p);
+        if h.is_null() {
+            return false;
+        }
+        let root = GetAncestor(h, GA_ROOT);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(if root.is_null() { h } else { root }, &mut pid);
+        pid == GetCurrentProcessId()
     }
 }
 

@@ -108,7 +108,24 @@ impl CursorLog {
         if log.monitor.width == 0 || log.monitor.height == 0 {
             return Err(Error::Invalid("cursor log has an empty monitor rectangle".into()));
         }
+        let mut log = log;
+        log.drop_stop_clicks();
         Ok(log)
+    }
+
+    /// Recordings made before 0.3.10 logged the press on the recording bar's Stop button
+    /// (top middle of the screen, at the very end) as a click, which zoomed in on it. Drop
+    /// clicks there in the last 1.5 s. Newer recordings never log presses on Castwell itself.
+    pub fn drop_stop_clicks(&mut self) {
+        let end = self.moves.last().map_or(0, |m| m.0).max(self.clicks.last().map_or(0, |c| c.0));
+        let m = self.monitor;
+        let at_bar = |&(t, x, y): &(u64, i32, i32)| {
+            let (dx, dy) = ((x - m.left) as f64 / m.width as f64 - 0.5, (y - m.top) as f64 / m.height as f64);
+            t + 1500 >= end && dx.abs() < 0.1 && dy < 0.08
+        };
+        while self.clicks.last().is_some_and(at_bar) {
+            self.clicks.pop();
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -231,5 +248,19 @@ mod tests {
         let s = serde_json::to_string(&l).unwrap();
         assert!(s.contains("\"moves\":[[0,-1920,0],[1000,0,1080]]"));
         assert_eq!(serde_json::from_str::<CursorLog>(&s).unwrap(), l);
+    }
+
+    #[test]
+    fn the_stop_click_at_the_end_is_dropped() {
+        let mut l = CursorLog::new(Rect { left: 0, top: 0, width: 2560, height: 1440 });
+        l.moves = vec![(0, 100, 100), (17_830, 1390, 40)];
+        // A click mid-way at the top middle stays; the last two (the bar's Stop) go.
+        l.clicks = vec![(5_000, 1300, 30), (16_409, 79, 197), (17_915, 1382, 21), (18_058, 1394, 37)];
+        l.drop_stop_clicks();
+        assert_eq!(l.clicks, vec![(5_000, 1300, 30), (16_409, 79, 197)]);
+        // A last click somewhere else stays.
+        l.clicks.push((18_000, 1200, 700));
+        l.drop_stop_clicks();
+        assert_eq!(l.clicks.len(), 3);
     }
 }

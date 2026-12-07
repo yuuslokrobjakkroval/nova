@@ -1,7 +1,8 @@
 //! Auto-zoom camera. Clicks become zoom segments (rules from Iitz, f:/Project/App/dolly,
 //! MIT, same author):
 //!
-//! - a zoom starts at a click and is in 0.45 s later; more clicks (or key presses) keep it
+//! - a zoom starts 0.45 s before a click, so it is all the way in as you click (the log is
+//!   known in advance); more clicks (or key presses) keep it
 //!   in, and once nothing happens for "zoom out after" (1.5 s, or 3 s) it moves out over
 //!   0.6 s. A click after that starts a new zoom;
 //! - a click while the view is still moving out zooms back in from where it is;
@@ -174,8 +175,9 @@ pub fn plan(log: &CursorLog, s: &ZoomSettings) -> Vec<Segment> {
             let depth = (if spread > 0.4 { s.zoom_in * 0.9 } else { s.zoom_in }).clamp(1.25, 3.0).min(s.zoom_in.max(1.0));
             // Clicks that would not fit in the middle of the zoomed view: follow the cursor.
             let follow = spread > s.deadzone / depth;
-            // Zoom at the click; a zoom that would end before it is fully in still holds a moment.
-            Segment { start: first, end: (last + s.hold_s).max(first + s.ease_in_s + 0.5), depth, aim: (g[0].1, g[0].2), follow }
+            // In by the time of the click; a zoom that would end right away still holds a moment.
+            let start = (first - s.ease_in_s).max(0.0);
+            Segment { start, end: (last + s.hold_s).max(first + 0.5), depth, aim: (g[0].1, g[0].2), follow }
         })
         .collect();
 
@@ -594,7 +596,8 @@ mod tests {
         let log = log_with_clicks(&[(5000, 100, 100), (6000, 120, 110), (16000, 2000, 1000)]);
         let p = plan(&log, &s);
         assert_eq!(p.len(), 2);
-        assert!((p[0].start - 5.0).abs() < 1e-9 && (p[0].end - 7.5).abs() < 1e-9);
+        // In by the click: it starts moving 0.45 s before.
+        assert!((p[0].start - 4.55).abs() < 1e-9 && (p[0].end - 7.5).abs() < 1e-9);
         assert!(!p[0].follow);
         // 2.5 s apart: it zooms out in between...
         let apart = log_with_clicks(&[(5000, 100, 100), (7500, 2400, 1300)]);
@@ -603,10 +606,13 @@ mod tests {
         let p = plan(&apart, &s.zoom_out_after(3.0));
         assert_eq!(p.len(), 1);
         assert!(p[0].follow);
-        // 1.5 s without a click means out, even if the next click comes while it moves out.
+        // A click that would have to start zooming in before the view goes out: it stays in.
         let p = plan(&log_with_clicks(&[(5000, 100, 100), (6800, 2400, 1300)]), &s);
+        assert_eq!(p.len(), 1);
+        // Further apart: out at 6.5 s, back in from 7.55 s so it is in at the 8 s click.
+        let p = plan(&log_with_clicks(&[(5000, 100, 100), (8000, 2400, 1300)]), &s);
         assert_eq!(p.len(), 2);
-        assert!((p[0].end - 6.5).abs() < 1e-9 && (p[1].start - 6.8).abs() < 1e-9);
+        assert!((p[0].end - 6.5).abs() < 1e-9 && (p[1].start - 7.55).abs() < 1e-9);
     }
 
     #[test]
@@ -633,11 +639,11 @@ mod tests {
         assert!((p0.w - 1440.0).abs() < 1e-6 && (p0.h - 1440.0).abs() < 1e-6);
         assert!((p0.x - 560.0).abs() < 1e-6);
 
-        // Not before the click; moving right after it; fully in 0.45 s later. A bit later:
-        // pinned to the top-right corner it clicked.
-        assert!((path[179].w - 1440.0).abs() < 1e-6, "{:?}", path[179]);
-        assert!(path[183].w < 1440.0 * 0.92, "{:?}", path[183]);
-        assert!((path[208].w - 1440.0 / 1.8).abs() < 1.0, "{:?}", path[208]);
+        // Starts 0.45 s before the click (frame 153) and is fully in at the click (frame 180).
+        // A bit later: pinned to the top-right corner it clicked.
+        assert!((path[152].w - 1440.0).abs() < 1e-6, "{:?}", path[152]);
+        assert!(path[156].w < 1440.0 * 0.92, "{:?}", path[156]);
+        assert!((path[181].w - 1440.0 / 1.8).abs() < 1.0, "{:?}", path[181]);
         let p = path[60 * 4];
         assert!((p.x + p.w - 2560.0).abs() < 2.0 && p.y.abs() < 2.0, "{p:?}");
 

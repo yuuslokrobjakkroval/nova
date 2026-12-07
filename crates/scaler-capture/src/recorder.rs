@@ -14,6 +14,8 @@ pub struct Sample {
     /// A key went down since the previous sample (which key is never recorded).
     pub key_pressed: bool,
     pub shape: Shape,
+    /// The pointer is over one of this app's own windows (a press there is not a click).
+    pub own: bool,
 }
 
 pub struct Recorder {
@@ -67,7 +69,7 @@ impl Recorder {
             self.log.moves.push((t, s.x, s.y));
             self.last_pos = Some((s.x, s.y));
         }
-        if s.buttons & !self.last_buttons != 0 {
+        if s.buttons & !self.last_buttons != 0 && !s.own {
             self.log.clicks.push((t, s.x, s.y));
         }
         self.last_buttons = s.buttons;
@@ -108,13 +110,13 @@ mod tests {
 
         r.sample(Sample { x: 10, y: 10, ..Default::default() }, at(0));
         r.sample(Sample { x: 10, y: 10, ..Default::default() }, at(16)); // no move
-        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: false, shape: Shape::Hand }, at(100));
-        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: true, shape: Shape::Hand }, at(200)); // held, not a new click
+        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: false, shape: Shape::Hand, own: false }, at(100));
+        r.sample(Sample { x: 20, y: 10, buttons: 1, key_pressed: true, shape: Shape::Hand, own: false }, at(200)); // held, not a new click
 
         r.pause(at(1000));
-        r.sample(Sample { x: 99, y: 99, buttons: 0, key_pressed: true, shape: Shape::Text }, at(2000)); // ignored
+        r.sample(Sample { x: 99, y: 99, buttons: 0, key_pressed: true, shape: Shape::Text, own: false }, at(2000)); // ignored
         r.resume(at(3000));
-        r.sample(Sample { x: 30, y: 30, buttons: 2, key_pressed: false, shape: Shape::Text }, at(3500));
+        r.sample(Sample { x: 30, y: 30, buttons: 2, key_pressed: false, shape: Shape::Text, own: false }, at(3500));
 
         let log = r.finish(Some("rec.mkv".into()), true);
         assert_eq!(log.moves, vec![(0, 10, 10), (100, 20, 10), (1500, 30, 30)]);
@@ -124,5 +126,19 @@ mod tests {
         // Shape changes only, on the same clock.
         assert_eq!(log.shapes, vec![(0, 0), (100, 2), (1500, 1)]);
         assert!(log.drawn);
+    }
+
+    #[test]
+    fn presses_on_our_own_windows_are_not_clicks() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut r = Recorder::start(Rect { left: 0, top: 0, width: 1920, height: 1080 }, t0);
+        r.sample(Sample { x: 50, y: 50, buttons: 1, ..Default::default() }, at(100));
+        r.sample(Sample { x: 50, y: 50, ..Default::default() }, at(200));
+        // The recording bar's Stop button.
+        r.sample(Sample { x: 960, y: 20, buttons: 1, own: true, ..Default::default() }, at(900));
+        let log = r.finish(None, true);
+        assert_eq!(log.clicks, vec![(100, 50, 50)]);
+        assert_eq!(log.moves.last(), Some(&(900, 960, 20))); // still moved there
     }
 }
