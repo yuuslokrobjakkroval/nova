@@ -138,7 +138,7 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 
 | Option | What it does |
 |---|---|
-| `--reframe auto` | Zooms in on clicks (clicks under 3 s apart are one zoom; typing keeps it), holds on close clicks or follows the cursor across spread-out ones, eases in and out. `--zoom 1.8` (how far), `--window 1:1\|4:3\|16:9\|9:16` (shape of the screen window), `--cursor-offset 0.2` (fix sync) |
+| `--reframe auto` | Zooms in on clicks and zooms out after 1.5 s without a click or key press (`--zoom-out-after 3` to hold longer), holds on close clicks or follows the cursor across spread-out ones, eases in and out. `--zoom 1.8` (how far), `--window 1:1\|4:3\|16:9\|9:16` (shape of the screen window), `--cursor-offset 0.2` (fix sync) |
 | `--reframe fit` | Whole screen (or a fixed `--zoom` region at `--focus-x/--focus-y`) over a blurred background |
 | `--reframe crop` | Full-height slice of the screen at `--focus-x` |
 | `--cut-silence` | Shortens pauses only where you are silent **and** the screen is frozen (`--min-pause 1.2`, `--silence-db -38`). Silent typing or installs are kept. |
