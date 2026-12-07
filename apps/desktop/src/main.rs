@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bar;
 mod editor;
 mod record;
 mod watch;
@@ -277,17 +278,23 @@ fn main() {
                 Vec::new(),
             );
             a.manage(App { queue, tracker: Mutex::new(None), tracker_last: Arc::new(Mutex::new(None)), watcher: Mutex::new(None) });
+            // Start as the small bar (the default), with the full window loaded but hidden.
+            let as_bar = bar::starts_as_bar(a.handle());
             #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(a, "main", WebviewUrl::default())
                 .title("Scaler")
                 .inner_size(1200.0, 820.0)
-                .min_inner_size(960.0, 640.0);
+                .min_inner_size(960.0, 640.0)
+                .visible(!as_bar);
             #[cfg(debug_assertions)]
             if std::env::var_os("SCALER_HIDDEN").is_some() {
                 window = window.visible(false); // automated UI tests
             }
             window = dev_args(window);
             window.build()?;
+            if as_bar {
+                bar::open(a.handle())?;
+            }
             Ok(())
         })
         .on_window_event(|window, event| if window.label() == "main" { match event {
@@ -339,6 +346,12 @@ fn main() {
             record::rec_stop,
             record::rec_pick_region,
             record::rec_region_done,
+            bar::bar_start_get,
+            bar::bar_start_set,
+            bar::bar_open_app,
+            bar::bar_quit,
+            bar::bar_visible,
+            bar::bar_fit,
             editor::editor_open,
             editor::editor_auto_zooms,
             editor::editor_camera,

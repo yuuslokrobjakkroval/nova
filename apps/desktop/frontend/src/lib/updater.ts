@@ -79,10 +79,21 @@ export async function checkForUpdate(quiet = false) {
       if (!quiet) toast.success("You have the latest version");
     }
   } catch (e) {
-    set({ phase: "error", error: friendly(errorText(e)), checkedAt: Date.now() });
-    if (!quiet) toast.error(`Could not check for updates: ${friendly(errorText(e))}`);
+    const msg = errorText(e);
+    // No release to read (none published, or the repository is private): nothing newer
+    // to offer, so this is not an error worth showing.
+    if (NO_RELEASE.test(msg)) {
+      pending = null;
+      set({ phase: "latest", version: null, notes: null, checkedAt: Date.now() });
+      if (!quiet) toast.success("You have the latest version");
+      return;
+    }
+    set({ phase: "error", error: friendly(msg), checkedAt: Date.now() });
+    if (!quiet) toast.error(`Could not check for updates: ${friendly(msg)}`);
   }
 }
+
+const NO_RELEASE = /404|not found|valid release JSON/i;
 
 /** Download, install (the installer closes the app) and start the new version. */
 export async function installUpdate() {
@@ -105,7 +116,6 @@ export async function installUpdate() {
 }
 
 function friendly(msg: string): string {
-  if (/404|not found|valid release JSON/i.test(msg)) return "no release has been published yet";
   if (/signature/i.test(msg)) return "the download's signature did not match, so it was not installed";
   if (/network|dns|connect|timed? ?out|error sending request/i.test(msg)) return "no connection to GitHub";
   return msg;

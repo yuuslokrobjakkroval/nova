@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The app's windows (main, the recording bar, the area picker): core events, the update check/install and restart after an update. Files, dialogs, processing and recording go through the app's own commands.",
+  "description": "The app's windows (main, the launch bar, the recording bar, the area picker): core events, the update check/install and restart after an update. Files, dialogs, processing and recording go through the app's own commands.",
   "windows": [
     "main",
     "hud",
+    "bar",
     "region"
   ],
   "permissions": [

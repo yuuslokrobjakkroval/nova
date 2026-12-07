@@ -72,7 +72,8 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
         screen::Source::Window { .. } => None,
     };
     // Out of the way before the first frame.
-    if minimize && let Some(w) = handle.get_webview_window("main") {
+    // (Not when it is hidden behind the launch bar: minimizing would put it on the taskbar.)
+    if minimize && let Some(w) = handle.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
         let _ = w.minimize();
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
@@ -81,11 +82,15 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
     *lock(&last) = None;
     let started = ScreenRecorder::start(opts, move |e| {
         let done = matches!(e, RecEvent::Saved { .. } | RecEvent::Failed { .. });
+        let take = match &e {
+            RecEvent::Saved { path, .. } => Some(path.clone()),
+            _ => None,
+        };
         let _ = h.emit("rec", &e);
         *lock(&last) = Some(e);
         if done {
             let h = h.clone();
-            let _ = h.clone().run_on_main_thread(move || finished(&h));
+            let _ = h.clone().run_on_main_thread(move || finished(&h, take));
         }
     });
     let r = match started {
@@ -114,9 +119,17 @@ pub fn rec_stop(rec: State<'_, Rec>) {
 }
 
 /// After saving (or failing): the bar goes away and Scaler comes back.
-fn finished(handle: &AppHandle) {
+/// `take`: the saved file, when there is one.
+fn finished(handle: &AppHandle, take: Option<PathBuf>) {
     if let Some(w) = handle.get_webview_window("hud") {
         let _ = w.close();
+    }
+    // Recorded from the launch bar: the full app takes over, with the take in the editor.
+    if handle.get_webview_window(crate::bar::LABEL).is_some() {
+        if let Some(p) = take {
+            let _ = handle.emit_to("main", "bar-take", p);
+        }
+        crate::bar::close(handle);
     }
     finished_window(handle);
     if let Some(rec) = handle.try_state::<Rec>() {

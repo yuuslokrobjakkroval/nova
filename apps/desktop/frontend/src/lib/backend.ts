@@ -45,6 +45,8 @@ export interface Events {
   rec: RecEvent;
   "rec-hotkey": null;
   "region-picked": Area | null;
+  /** A recording made from the launch bar was saved: the main window opens it. */
+  "bar-take": string;
   "editor-proxy": number;
 }
 

@@ -1,10 +1,12 @@
 import { CheckCircle2, FolderOpen, LogOut, RefreshCw, Server, XCircle } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "@/lib/theme";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { PageHeader } from "@/components/bits";
 import { UpdatesCard } from "@/components/updates-card";
@@ -117,6 +119,8 @@ export function SystemPage() {
             </CardContent>
           </Card>}
 
+          {isDesktop && <StartAsBar />}
+
           <Card>
             <CardHeader>
               <CardTitle>Appearance</CardTitle>
@@ -138,5 +142,37 @@ export function SystemPage() {
         </div>
       </ScrollArea>
     </div>
+  );
+}
+
+/** Start as the small floating recording bar (bar.rs), or as this window. */
+function StartAsBar() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    invoke<boolean>("bar_start_get").then(setOn, () => setOn(null));
+  }, []);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Start-up</CardTitle>
+        <CardDescription>How Scaler opens.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex items-center gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">Start as a small recording bar</div>
+          <div className="text-xs text-muted-foreground">
+            A bar at the bottom of the screen with what to record, your devices and REC. Its expand button, or finishing a recording, opens this window.
+          </div>
+        </div>
+        <Switch
+          checked={on ?? true}
+          disabled={on === null}
+          onCheckedChange={(v) => {
+            setOn(v);
+            invoke("bar_start_set", { on: v }).catch(fail);
+          }}
+        />
+      </CardContent>
+    </Card>
   );
 }

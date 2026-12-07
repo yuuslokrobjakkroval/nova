@@ -277,6 +277,13 @@ function onRec(ev: RecEvent) {
   }
 }
 
+// The launch bar and the main window share these preferences: follow each other's changes.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === PREFS_KEY) useRec.setState({ prefs: loadPrefs() });
+  });
+}
+
 /** Main window: follow the recorder's events. Returns the unsubscribe promises. */
 export function subscribeRecorder() {
   void rec.status().then((s) => {
@@ -288,5 +295,7 @@ export function subscribeRecorder() {
     on("region-picked", (area) => {
       if (area) useRec.getState().setPrefs({ mode: "area", area, monitor: area.monitor });
     }),
+    // Recorded from the launch bar: straight into the editor.
+    on("bar-take", (path) => void import("./editor").then((m) => m.openInEditor(path))),
   ];
 }
