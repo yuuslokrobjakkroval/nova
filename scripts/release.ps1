@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Release a new Scaler desktop version in one command: version bump, signed build,
+  Release a new Castwell desktop version in one command: version bump, signed build,
   git commit + tag + push, GitHub release with the installer and latest.json.
 
 .DESCRIPTION
@@ -20,7 +20,7 @@
   While that repo is private, GitHub answers 404 to anyone not logged in, so installed
   apps cannot see updates: install each version from the release page instead.
 
-  Installed copies of Scaler offer the update the next time they check.
+  Installed copies of Castwell offer the update the next time they check.
 
   -BuildOnly does steps 1-3 only (no git, no GitHub), for a local test build.
 
@@ -185,16 +185,16 @@ if ($BuildOnly) {
 Step "Committing and tagging v$Version"
 Git add -- @versionFiles | Out-Null
 if (Git diff --cached --name-only) { Git commit -q -m "Release v$Version" -m $Notes | Out-Null }
-Git tag -a "v$Version" -m "Scaler $Version" -m $Notes | Out-Null
+Git tag -a "v$Version" -m "Castwell $Version" -m $Notes | Out-Null
 if ((Invoke-Native { git.exe -C $root push -q origin main "refs/tags/v$Version" 2>&1 | Out-Null }) -ne 0) {
-  Fail "git push failed. The release commit and tag exist locally; fix the problem, then run:`n  git push origin main v$Version`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --title `"Scaler $Version`" --notes `"$Notes`""
+  Fail "git push failed. The release commit and tag exist locally; fix the problem, then run:`n  git push origin main v$Version`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --title `"Castwell $Version`" --notes `"$Notes`""
 }
 
 # ---- GitHub release -----------------------------------------------------------------------
 Step "Publishing the GitHub release"
-$body = "$Notes`n`n**Install:** download ``$($exe.Name)`` and run it, or use System > Updates in Scaler."
-if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Scaler $Version" --notes $body --verify-tag }) -ne 0) {
-  Fail "creating the release failed. The tag is pushed; run:`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --repo $repo --title `"Scaler $Version`" --notes `"$Notes`""
+$body = "$Notes`n`n**Install:** download ``$($exe.Name)`` and run it, or use System > Updates in Castwell."
+if ((Invoke-Native { & $gh release create "v$Version" $installer $latestPath --repo $repo --title "Castwell $Version" --notes $body --verify-tag }) -ne 0) {
+  Fail "creating the release failed. The tag is pushed; run:`n  & `"$gh`" release create v$Version `"$installer`" `"$latestPath`" --repo $repo --title `"Castwell $Version`" --notes `"$Notes`""
 }
 
 # ---- check what installed apps will see --------------------------------------------------------
@@ -211,10 +211,10 @@ for ($i = 0; -not $private -and $i -lt 6 -and $seen -ne $Version; $i++) {
   if ($seen -ne $Version) { Start-Sleep -Seconds 5 }
 }
 if ($private) {
-  Write-Host "`nScaler $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
-  Write-Host "The repo is private, so install it from that page (Scaler's update check cannot see it)."
+  Write-Host "`nCastwell $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
+  Write-Host "The repo is private, so install it from that page (Castwell's update check cannot see it)."
 } elseif ($seen -eq $Version) {
-  Write-Host "`nScaler $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
+  Write-Host "`nCastwell $Version is released: https://github.com/$repo/releases/tag/v$Version" -ForegroundColor Green
   Write-Host "Installed copies will offer it the next time they check for updates."
 } else {
   Write-Warning "The release is published, but the update address still reports '$seen'. GitHub can take a minute; check $endpoint"
