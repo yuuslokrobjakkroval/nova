@@ -29,10 +29,10 @@ import { cn } from "@/lib/utils";
 /** The bar's height (logical px) without a menu: bar_fit never goes below it (bar.rs H). */
 const BAR_H = 84;
 
-type MenuId = "app" | "source" | "camera" | "mic" | "system";
+type MenuId = "source" | "camera" | "mic" | "system";
 
 const bar = {
-  openApp: (fullscreen: boolean) => invoke("bar_open_app", { fullscreen }),
+  openApp: () => invoke("bar_open_app"),
   quit: () => invoke("bar_quit"),
   visible: (visible: boolean) => invoke("bar_visible", { visible }),
   fit: (height: number) => invoke("bar_fit", { height }),
@@ -129,18 +129,6 @@ export function LaunchBar() {
           className="mb-2.5 max-h-80 w-72 shrink-0 overflow-y-auto rounded-xl border border-white/10 bg-neutral-900/97 p-1.5 shadow-2xl"
           style={{ marginLeft: `clamp(0px, ${menu.left - 4}px, calc(100% - 18rem))` }}
         >
-          {menu.id === "app" && (
-            <MenuList>
-              <MenuHead>Open Castwell</MenuHead>
-              <MenuItem on={false} icon={<AppWindow />} onClick={pick(() => void bar.openApp(false).catch((e) => setError(errorText(e))))}>
-                Windowed
-              </MenuItem>
-              <MenuItem on={false} icon={<Maximize2 />} onClick={pick(() => void bar.openApp(true).catch((e) => setError(errorText(e))))}>
-                Fullscreen
-                <span className="ml-auto text-xs text-white/60">Esc to exit</span>
-              </MenuItem>
-            </MenuList>
-          )}
           {menu.id === "source" && (
             <MenuList>
               <MenuHead>Screens</MenuHead>
@@ -230,7 +218,7 @@ export function LaunchBar() {
         <IconButton title="Quit Castwell" onClick={() => void bar.quit()}>
           <X />
         </IconButton>
-        <IconButton title="Open Castwell" expanded={menu?.id === "app"} onClick={open("app")}>
+        <IconButton title="Open Castwell" onClick={pick(() => void bar.openApp().catch((e) => setError(errorText(e))))}>
           <Maximize2 />
         </IconButton>
         <Divider />
@@ -271,9 +259,9 @@ export function LaunchBar() {
   );
 }
 
-function IconButton({ title, onClick, children, expanded }: { title: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; children: ReactNode; expanded?: boolean }) {
+function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" title={title} aria-label={title} aria-expanded={expanded} onClick={onClick} className="grid size-10 shrink-0 place-items-center rounded-xl text-white/70 transition hover:bg-white/10 hover:text-white [&_svg]:size-[18px]">
+    <button type="button" title={title} aria-label={title} onClick={onClick} className="grid size-10 shrink-0 place-items-center rounded-xl text-white/70 transition hover:bg-white/10 hover:text-white [&_svg]:size-[18px]">
       {children}
     </button>
   );

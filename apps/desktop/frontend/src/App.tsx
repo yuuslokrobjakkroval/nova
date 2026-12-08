@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Loader2, Upload } from "@/components/icons";
 import { toast } from "sonner";
 
@@ -46,16 +45,6 @@ let booted = false; // the initial load runs once, even when StrictMode mounts t
 function useDesktop(onConfirmClose: () => void) {
   useEffect(() => {
     if (!isDesktop) return;
-    const appWindow = getCurrentWindow();
-    const leaveFullscreen = async (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
-      try {
-        if (await appWindow.isFullscreen()) await appWindow.setFullscreen(false);
-      } catch (e) {
-        fail(e);
-      }
-    };
-    window.addEventListener("keydown", leaveFullscreen);
     const st = useStore.getState;
     const subs = [
       on("job", (j) => {
@@ -114,7 +103,6 @@ function useDesktop(onConfirmClose: () => void) {
     const stopWatching = import.meta.env.DEV ? () => {} : watchForUpdates();
 
     return () => {
-      window.removeEventListener("keydown", leaveFullscreen);
       stopWatching();
       subs.forEach((p) => p.then((un) => un()));
     };

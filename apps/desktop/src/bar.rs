@@ -72,13 +72,12 @@ pub fn open(handle: &AppHandle) -> tauri::Result<()> {
     w.show()
 }
 
-/// Open the main app in the requested mode and close the launch bar.
+/// Open the main app as a regular window and close the launch bar.
 #[tauri::command]
-pub fn bar_open_app(fullscreen: bool, handle: AppHandle) -> Res<()> {
+pub fn bar_open_app(handle: AppHandle) -> Res<()> {
     let w = handle.get_webview_window("main").ok_or("no main window")?;
     w.unminimize().map_err(|e| e.to_string())?;
-    w.set_fullscreen(fullscreen).map_err(|e| e.to_string())?;
-    if !fullscreen && w.is_maximized().map_err(|e| e.to_string())? {
+    if w.is_maximized().map_err(|e| e.to_string())? {
         w.unmaximize().map_err(|e| e.to_string())?;
     }
     w.show().map_err(|e| e.to_string())?;
