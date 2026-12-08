@@ -326,6 +326,7 @@ function Preview() {
   const fgRef = useRef<HTMLDivElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
   const ringRef = useRef<HTMLCanvasElement>(null);
+  const picRef = useRef<HTMLCanvasElement>(null);
   const blurRef = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
 
@@ -421,11 +422,24 @@ function Preview() {
       if (Math.abs(t - st.time) > 1e-4) useEditor.setState({ time: t });
 
       // The camera: which part of the recording fills the box.
+      let box: Partial<CSSStyleDeclaration>;
       if (L.whole) {
-        Object.assign(v.style, { left: `${(L.fw - L.wholeW) / 2}px`, top: `${(L.fh - L.wholeH) / 2}px`, width: `${L.wholeW}px`, height: `${L.wholeH}px` });
+        box = { left: `${(L.fw - L.wholeW) / 2}px`, top: `${(L.fh - L.wholeH) / 2}px`, width: `${L.wholeW}px`, height: `${L.wholeH}px` };
       } else {
         const [cx, cy, cw, ch] = camAt(st.cams, t);
-        Object.assign(v.style, { left: `${(-cx / cw) * L.fw}px`, top: `${(-cy / ch) * L.fh}px`, width: `${L.fw / cw}px`, height: `${L.fh / ch}px` });
+        box = { left: `${(-cx / cw) * L.fw}px`, top: `${(-cy / ch) * L.fh}px`, width: `${L.fw / cw}px`, height: `${L.fh / ch}px` };
+      }
+      Object.assign(v.style, box);
+
+      // The picture: the video element itself is invisible. WebView2 shows video through
+      // its own path (often a hardware overlay) that reaches the screen later than the
+      // canvases, so the drawn cursor ran ahead of the recording. Painting the frame on a
+      // canvas in this tick puts the picture and the cursor on screen together.
+      const pc = picRef.current;
+      if (pc && v.readyState >= 2 && v.videoWidth > 0) {
+        if (pc.width !== v.videoWidth || pc.height !== v.videoHeight) Object.assign(pc, { width: v.videoWidth, height: v.videoHeight });
+        Object.assign(pc.style, box);
+        pc.getContext("2d", { alpha: false })!.drawImage(v, 0, 0);
       }
 
       // 3D zoom: lean the recording toward where the camera looks (render.rs does the same).
@@ -519,14 +533,15 @@ function Preview() {
               src={src}
               preload="auto"
               playsInline
-              className="absolute max-w-none"
+              className="absolute max-w-none opacity-0"
               onPlay={() => useEditor.setState({ playing: true })}
               onPause={() => useEditor.setState({ playing: false })}
               onLoadedMetadata={(e) => (e.currentTarget.currentTime = useEditor.getState().time)}
               onClick={() => !whole && togglePlay()}
             />
           )}
-          <canvas ref={ringRef} className="pointer-events-none absolute inset-0 size-full" />
+          {src && <canvas ref={picRef} className="pointer-events-none absolute max-w-none" />}
+          <canvas ref={ringRef}className="pointer-events-none absolute inset-0 size-full" />
           {whole && zoomSel !== null && <ZoomBox i={zoomSel} rect={{ x: (fw - wholeW) / 2, y: (fh - wholeH) / 2, w: wholeW, h: wholeH }} aspect={aspect} srcAspect={srcAspect} />}
         </div>
         {proxy !== null && (

@@ -47,6 +47,10 @@ pub struct ZoomSettings {
     /// Where the camera heads glides there over about this long, so a twitch of the mouse
     /// or a jump to the next zoom never jerks the view (seconds).
     pub pan_smooth_s: f64,
+    /// Following: aim where the cursor will be this much later (seconds). The glide and the
+    /// spring make the view trail the cursor; the whole log is known before rendering, so
+    /// looking ahead lets the view move with the cursor instead of after it.
+    pub pan_lead_s: f64,
     /// Shift the cursor log by this many seconds if it is out of sync with the video.
     pub offset_s: f64,
 }
@@ -56,6 +60,8 @@ pub struct ZoomSettings {
 // about four times lower, and the cursor stays in view.
 const PAN_RESPONSE_S: f64 = 0.7;
 const PAN_SMOOTH_S: f64 = 0.2;
+/// About the delay of the glide and the spring together (measured with `camera_smoothness`).
+const PAN_LEAD_S: f64 = 0.3;
 /// How much faster the camera moves per view-width it is behind.
 const CATCH_UP: f64 = 1.5;
 /// Zoom out once there has been no click or key press for this long (the default).
@@ -85,6 +91,7 @@ impl Default for ZoomSettings {
             deadzone: 0.6,
             pan_response_s: PAN_RESPONSE_S,
             pan_smooth_s: PAN_SMOOTH_S,
+            pan_lead_s: PAN_LEAD_S,
             offset_s: 0.0,
         }
     }
@@ -299,7 +306,7 @@ pub fn camera_path(
             } else if g.follow
                 // While zooming in the view heads for the click; following starts once it is in.
                 && !matches!(ph, Some((_, Phase::In(_))))
-                && let Some((px, py)) = log.position(t + s.offset_s).map(|(x, y)| (x * src_w, y * src_h)) {
+                && let Some((px, py)) = log.position(t + s.offset_s + s.pan_lead_s.max(0.0)).map(|(x, y)| (x * src_w, y * src_h)) {
                 // Move just far enough to bring the cursor back inside the dead zone.
                 let (hx, hy) = (vw * s.deadzone / 2.0, vh * s.deadzone / 2.0);
                 if px > tx + hx { tx = px - hx } else if px < tx - hx { tx = px + hx }
@@ -684,7 +691,7 @@ mod tests {
         let log = CursorLog::load(std::path::Path::new(&std::env::var("SCALER_LOG").expect("SCALER_LOG"))).unwrap();
         let (w, h) = (log.monitor.width as f64, log.monitor.height as f64);
         let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let s = ZoomSettings { pan_response_s: env("PAN", PAN_RESPONSE_S), pan_smooth_s: env("SMOOTH", PAN_SMOOTH_S), ..ZoomSettings::default() };
+        let s = ZoomSettings { pan_response_s: env("PAN", PAN_RESPONSE_S), pan_smooth_s: env("SMOOTH", PAN_SMOOTH_S), pan_lead_s: env("LEAD", PAN_LEAD_S), ..ZoomSettings::default() };
         let segs = plan(&log, &s);
         let fps = 60.0;
         let frames = (log.duration_s() * fps) as usize;
@@ -734,6 +741,26 @@ mod tests {
             100.0 * far as f64 / follow_frames.max(1) as f64,
             follow_frames as f64 / fps
         );
+        // How far the view trails the cursor while following: the shift of the cursor's path
+        // that best matches the view's centre (positive: the view is late).
+        let follow_at = |t: f64| segs.iter().any(|g| g.follow && t >= g.start + s.ease_in_s + 0.5 && t <= g.end);
+        let delay = (-40..=60)
+            .map(|k| {
+                let d = k as f64 / 100.0;
+                let (mut sum, mut n) = (0.0, 0);
+                for (i, r) in cams.iter().enumerate() {
+                    let t = i as f64 / fps;
+                    if follow_at(t) && let Some((x, y)) = log.position(t - d) {
+                        sum += (x * w - (r.x + r.w / 2.0)).hypot(y * h - (r.y + r.h / 2.0)) / r.w;
+                        n += 1;
+                    }
+                }
+                (d, sum / n.max(1) as f64)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(d, _)| d)
+            .unwrap_or(0.0);
+        println!("the view trails the cursor by {delay:.2} s");
         acc.sort_by(f64::total_cmp);
         let p = |q: f64| acc.get(((acc.len() as f64 * q) as usize).min(acc.len().saturating_sub(1))).copied().unwrap_or(0.0);
         println!(
