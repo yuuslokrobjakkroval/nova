@@ -377,14 +377,35 @@ function Preview() {
   useEffect(() => {
     let raf = 0;
     let n = 0;
+    // The time of the video frame on screen. While playing, `currentTime` runs ahead of the
+    // picture (the frame being shown was decoded and picked earlier, and late frames at
+    // 1440p60 make it worse), so a cursor drawn at `currentTime` leads the recording.
+    // requestVideoFrameCallback says which frame is composited with this paint.
+    let shown: { v: HTMLVideoElement; media: number } | null = null;
+    let watched: HTMLVideoElement | null = null;
+    const onFrame = (v: HTMLVideoElement) => {
+      const cb = (_now: number, md: VideoFrameCallbackMetadata) => {
+        if (watched !== v) return;
+        shown = { v, media: md.mediaTime };
+        v.requestVideoFrameCallback(cb);
+      };
+      v.requestVideoFrameCallback(cb);
+    };
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const v = vidRef.current;
       const st = useEditor.getState();
       const d = st.data;
       if (!v || !d) return;
+      if (watched !== v && "requestVideoFrameCallback" in v) {
+        watched = v;
+        shown = null;
+        onFrame(v);
+      }
       const L = live.current;
       let t = v.currentTime;
+      // Playing: draw for the frame on screen (unless it is stale, e.g. just after a seek).
+      if (!v.paused && !v.seeking && shown?.v === v && Math.abs(shown.media - t) < 0.25) t = shown.media;
       if (!v.paused) {
         for (const c of mergedCuts(st.cuts, d.duration)) {
           if (t >= c.start - 0.001 && t < c.end - 0.03) {
@@ -475,7 +496,10 @@ function Preview() {
       if (bc && L.blur && n++ % 4 === 0 && v.readyState >= 2) bc.getContext("2d")!.drawImage(v, 0, 0, bc.width, bc.height);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      watched = null;
+    };
   }, []);
 
   const shadow = look.padding > 0 && look.shadow > 0 ? `0 ${H * 0.012}px ${H * (0.02 + look.shadow * 0.04)}px rgba(0,0,0,${0.2 + look.shadow * 0.5})` : undefined;
