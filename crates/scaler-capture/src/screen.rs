@@ -51,11 +51,21 @@ pub struct Devices {
     pub cameras: Vec<String>,
     /// The default playback device, whose sound "system audio" records.
     pub speaker: Option<String>,
+    pub speakers: Vec<String>,
 }
 
-/// Microphones and cameras as DirectShow (and so ffmpeg) names them.
+/// Playback devices from WASAPI, and microphones and cameras as DirectShow names them.
 pub fn devices() -> Devices {
-    let mut d = Devices { speaker: speaker_name(), ..Default::default() };
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let host = cpal::default_host();
+    let speaker = host.default_output_device().and_then(|device| device.name().ok());
+    let mut speakers: Vec<_> = host.output_devices().into_iter().flatten()
+        .filter_map(|device| device.name().ok())
+        .collect();
+    speakers.sort_unstable();
+    speakers.dedup();
+    let mut d = Devices { speaker, speakers, ..Default::default() };
     let Ok(out) = no_window(Command::new("ffmpeg"))
         .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
         .stdin(Stdio::null())
@@ -103,6 +113,9 @@ pub struct RecordOptions {
     /// DirectShow camera name, shown in the bottom-right corner; `None` for no camera.
     pub camera: Option<String>,
     pub system_audio: bool,
+    /// Explicit playback device name; `None` follows the Windows default.
+    #[serde(default)]
+    pub system_audio_device: Option<String>,
     pub fps: u32,
     pub folder: PathBuf,
     /// Leave the cursor out of the picture: exports draw it from the cursor log, in the
@@ -139,7 +152,11 @@ impl ScreenRecorder {
         let stop = Arc::new(AtomicBool::new(false));
 
         // System audio first, so it is already running when the first frame arrives.
-        let system = if opts.system_audio { Some(Loopback::start(&plan.sys_path)?) } else { None };
+        let system = if opts.system_audio {
+            Some(Loopback::start(&plan.sys_path, opts.system_audio_device.clone())?)
+        } else {
+            None
+        };
 
         let mut child = no_window(Command::new("ffmpeg"))
             .args(&plan.args)
@@ -633,12 +650,7 @@ fn timestamp() -> String {
 
 // ---- system audio (WASAPI loopback) ---------------------------------------------------
 
-fn speaker_name() -> Option<String> {
-    use cpal::traits::{DeviceTrait, HostTrait};
-    cpal::default_host().default_output_device().and_then(|d| d.name().ok())
-}
-
-/// Records what the default playback device plays, as raw f32 samples.
+/// Records what the selected playback device plays, as raw f32 samples.
 /// WASAPI sends nothing while nothing plays, so silence is filled in from the clock.
 struct Loopback {
     stop: mpsc::Sender<()>,
@@ -653,14 +665,14 @@ struct LoopbackResult {
 }
 
 impl Loopback {
-    fn start(path: &Path) -> Result<Loopback, String> {
+    fn start(path: &Path, speaker: Option<String>) -> Result<Loopback, String> {
         let file = std::fs::File::create(path).map_err(|e| format!("system audio file: {e}"))?;
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         // cpal's stream must stay on the thread that made it.
         let thread = std::thread::Builder::new()
             .name("system-audio".into())
-            .spawn(move || loopback_thread(file, stop_rx, ready_tx))
+            .spawn(move || loopback_thread(file, speaker, stop_rx, ready_tx))
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(Loopback { stop: stop_tx, thread }),
@@ -675,14 +687,32 @@ impl Loopback {
     }
 }
 
-fn loopback_thread(file: std::fs::File, stop: Receiver<()>, ready: mpsc::Sender<Result<(), String>>) -> Result<LoopbackResult, String> {
+fn loopback_thread(
+    file: std::fs::File,
+    speaker: Option<String>,
+    stop: Receiver<()>,
+    ready: mpsc::Sender<Result<(), String>>,
+) -> Result<LoopbackResult, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
     let fail = |e: String| {
         let _ = ready.send(Err(e.clone()));
         Err(e)
     };
-    let Some(device) = cpal::default_host().default_output_device() else { return fail("no playback device".into()) };
+    let host = cpal::default_host();
+    let device = if let Some(name) = speaker {
+        let outputs = match host.output_devices() {
+            Ok(outputs) => outputs,
+            Err(e) => return fail(e.to_string()),
+        };
+        let Some(device) = outputs.into_iter().find(|device| device.name().ok().as_deref() == Some(name.as_str())) else {
+            return fail(format!("playback device is unavailable: {name}"));
+        };
+        device
+    } else {
+        let Some(device) = host.default_output_device() else { return fail("no playback device".into()) };
+        device
+    };
     let config = match device.default_output_config() {
         Ok(c) => c,
         Err(e) => return fail(e.to_string()),

@@ -29,10 +29,10 @@ import { cn } from "@/lib/utils";
 /** The bar's height (logical px) without a menu: bar_fit never goes below it (bar.rs H). */
 const BAR_H = 84;
 
-type MenuId = "source" | "camera" | "mic";
+type MenuId = "app" | "source" | "camera" | "mic" | "system";
 
 const bar = {
-  openApp: () => invoke("bar_open_app"),
+  openApp: (fullscreen: boolean) => invoke("bar_open_app", { fullscreen }),
   quit: () => invoke("bar_quit"),
   visible: (visible: boolean) => invoke("bar_visible", { visible }),
   fit: (height: number) => invoke("bar_fit", { height }),
@@ -77,6 +77,15 @@ export function LaunchBar() {
     void bar.fit(BAR_H + extra);
   }, [menu, error, sources]);
 
+  useEffect(() => {
+    if (!menu) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menu]);
+
   const open = (id: MenuId) => (e: React.MouseEvent<HTMLElement>) => {
     setError(null);
     if (menu?.id === id) return setMenu(null);
@@ -115,7 +124,23 @@ export function LaunchBar() {
   return (
     <div className="flex h-screen w-screen flex-col justify-end p-2 text-white select-none">
       {menu && (
-        <div ref={panelRef} className="mb-2.5 w-72 rounded-xl border border-white/10 bg-neutral-900/97 p-1.5 shadow-2xl" style={{ marginLeft: Math.max(0, menu.left - 4) }}>
+        <div
+          ref={panelRef}
+          className="mb-2.5 max-h-80 w-72 shrink-0 overflow-y-auto rounded-xl border border-white/10 bg-neutral-900/97 p-1.5 shadow-2xl"
+          style={{ marginLeft: `clamp(0px, ${menu.left - 4}px, calc(100% - 18rem))` }}
+        >
+          {menu.id === "app" && (
+            <MenuList>
+              <MenuHead>Open Castwell</MenuHead>
+              <MenuItem on={false} icon={<AppWindow />} onClick={pick(() => void bar.openApp(false).catch((e) => setError(errorText(e))))}>
+                Windowed
+              </MenuItem>
+              <MenuItem on={false} icon={<Maximize2 />} onClick={pick(() => void bar.openApp(true).catch((e) => setError(errorText(e))))}>
+                Fullscreen
+                <span className="ml-auto text-xs text-white/60">Esc to exit</span>
+              </MenuItem>
+            </MenuList>
+          )}
           {menu.id === "source" && (
             <MenuList>
               <MenuHead>Screens</MenuHead>
@@ -175,6 +200,21 @@ export function LaunchBar() {
               ))}
             </MenuList>
           )}
+          {menu.id === "system" && (
+            <MenuList>
+              <MenuItem on={!prefs.systemAudio} icon={<VolumeX />} onClick={pick(() => setPrefs({ systemAudio: false, systemAudioDevice: null }))}>
+                No system sound
+              </MenuItem>
+              <MenuItem on={prefs.systemAudio && prefs.systemAudioDevice === null} icon={<Volume2 />} onClick={pick(() => setPrefs({ systemAudio: true, systemAudioDevice: null }))}>
+                <span className="truncate" title={devices?.speaker ?? undefined}>Windows default</span>
+              </MenuItem>
+              {(devices?.speakers ?? []).map((speaker) => (
+                <MenuItem key={speaker} on={prefs.systemAudio && prefs.systemAudioDevice === speaker} icon={<Volume2 />} onClick={pick(() => setPrefs({ systemAudio: true, systemAudioDevice: speaker }))}>
+                  <span className="truncate" title={speaker}>{speaker}</span>
+                </MenuItem>
+              ))}
+            </MenuList>
+          )}
         </div>
       )}
       {error && !menu && (
@@ -190,7 +230,7 @@ export function LaunchBar() {
         <IconButton title="Quit Castwell" onClick={() => void bar.quit()}>
           <X />
         </IconButton>
-        <IconButton title="Open Castwell (edit, export, settings)" onClick={() => void bar.openApp()}>
+        <IconButton title="Open Castwell" expanded={menu?.id === "app"} onClick={open("app")}>
           <Maximize2 />
         </IconButton>
         <Divider />
@@ -209,15 +249,13 @@ export function LaunchBar() {
           active={menu?.id === "mic"}
           onClick={open("mic")}
         />
-        <button
-          type="button"
-          onClick={() => setPrefs({ systemAudio: !prefs.systemAudio })}
-          title={prefs.systemAudio ? "Recording what your speakers play. Click to turn off." : "Not recording system sound. Click to record what your speakers play."}
-          className={cn("flex h-11 min-w-0 items-center gap-2 rounded-xl px-3 text-sm transition hover:bg-white/10", !prefs.systemAudio && "text-white/50")}
-        >
-          {prefs.systemAudio ? <Volume2 className="size-4 shrink-0" /> : <VolumeX className="size-4 shrink-0" />}
-          <span className="max-w-32 truncate">{prefs.systemAudio ? (devices?.speaker ?? "System sound") : "No system sound"}</span>
-        </button>
+        <Chip
+          icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />}
+          label={prefs.systemAudio ? (prefs.systemAudioDevice ?? devices?.speaker ?? "System sound") : "No system sound"}
+          dim={!prefs.systemAudio}
+          active={menu?.id === "system"}
+          onClick={open("system")}
+        />
         <div className="flex-1" />
         <button
           type="button"
@@ -233,9 +271,9 @@ export function LaunchBar() {
   );
 }
 
-function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
+function IconButton({ title, onClick, children, expanded }: { title: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; children: ReactNode; expanded?: boolean }) {
   return (
-    <button type="button" title={title} aria-label={title} onClick={onClick} className="grid size-10 shrink-0 place-items-center rounded-xl text-white/70 transition hover:bg-white/10 hover:text-white [&_svg]:size-[18px]">
+    <button type="button" title={title} aria-label={title} aria-expanded={expanded} onClick={onClick} className="grid size-10 shrink-0 place-items-center rounded-xl text-white/70 transition hover:bg-white/10 hover:text-white [&_svg]:size-[18px]">
       {children}
     </button>
   );
@@ -251,6 +289,7 @@ function Chip({ icon, label, dim, active, wide, onClick }: { icon: ReactNode; la
       type="button"
       onClick={onClick}
       title={label}
+      aria-expanded={active}
       className={cn(
         "flex h-11 min-w-0 items-center gap-2 rounded-xl px-3 text-sm transition hover:bg-white/10 [&_svg]:size-4 [&_svg]:shrink-0",
         active && "bg-white/10",

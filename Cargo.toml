@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/scaler-core", "crates/scaler-capture", "crates/scaler-cli", "apps/desktop", "apps/server"]
 
 [workspace.package]
-version = "0.3.10"
+version = "0.3.11"
 edition = "2024"
 
 [workspace.dependencies]

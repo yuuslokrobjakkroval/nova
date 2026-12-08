@@ -113,6 +113,7 @@ function sourceLabel(p: RecPrefs, monitors: Monitor[]): string {
 function Stage({ onPick }: { onPick: () => void }) {
   const prefs = useRec((s) => s.prefs);
   const monitors = useRec((s) => s.sources?.monitors ?? NO_MONITORS);
+  const defaultSpeaker = useRec((s) => s.sources?.devices.speaker);
   const phase = useRec((s) => s.phase);
   const [pic, setPic] = useState<string | null>(null);
 
@@ -178,7 +179,7 @@ function Stage({ onPick }: { onPick: () => void }) {
       </button>
       <div className="absolute bottom-3 left-3 flex gap-1.5">
         <StageChip on={!!prefs.microphone} icon={prefs.microphone ? <Mic /> : <MicOff />} label={prefs.microphone ?? "No microphone"} />
-        <StageChip on={prefs.systemAudio} icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />} label={prefs.systemAudio ? "System sound" : "No system sound"} />
+        <StageChip on={prefs.systemAudio} icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />} label={prefs.systemAudio ? (prefs.systemAudioDevice ?? defaultSpeaker ?? "System sound") : "No system sound"} />
         <StageChip on={!!prefs.camera} icon={prefs.camera ? <Camera /> : <CameraOff />} label={prefs.camera ?? "No camera"} />
       </div>
     </div>
@@ -285,15 +286,28 @@ function Pill({ on, onChange, label }: { on: boolean; onChange: (on: boolean) =>
   );
 }
 
-function DeviceSelect({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
+function DeviceSelect({ label, device, options, onChange, defaultLabel, enabled = device !== null }: {
+  label: string;
+  device: string | null;
+  options: string[];
+  onChange: (device: string | null, enabled: boolean) => void;
+  defaultLabel?: string;
+  enabled?: boolean;
+}) {
+  const value = !enabled ? "off" : device === null ? "default" : `device:${device}`;
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" className="ml-[30px] w-[calc(100%-30px)] min-w-0 [&>span]:truncate">
+    <Select
+      value={value}
+      onValueChange={(v) => onChange(v.startsWith("device:") ? v.slice("device:".length) : null, v !== "off")}
+    >
+      <SelectTrigger aria-label={label} size="sm" className="ml-[30px] w-[calc(100%-30px)] min-w-0 [&>span]:truncate">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
-        {options.map((o) => (
-          <SelectItem key={o} value={o}>
+      <SelectContent position="popper" className="max-w-[calc(100vw-2rem)]">
+        <SelectItem value="off">Off</SelectItem>
+        {defaultLabel && <SelectItem value="default">{defaultLabel}</SelectItem>}
+        {[...new Set(options)].map((o) => (
+          <SelectItem key={o} value={`device:${o}`}>
             {o}
           </SelectItem>
         ))}
@@ -334,27 +348,32 @@ function Panel({ onPick }: { onPick: () => void }) {
         </Button>
       </Row>
 
-      <Row icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />} title="System sound" hint={prefs.systemAudio ? (d?.speaker ?? "What your speakers play") : "Apps, videos and calls"}>
-        <Pill label="System sound" on={prefs.systemAudio} onChange={(systemAudio) => setPrefs({ systemAudio })} />
-      </Row>
+      <Row
+        icon={prefs.systemAudio ? <Volume2 /> : <VolumeX />}
+        title="System sound"
+        below={<DeviceSelect
+          label="System sound"
+          device={prefs.systemAudioDevice}
+          enabled={prefs.systemAudio}
+          options={d?.speakers ?? []}
+          defaultLabel={d?.speaker ? `Windows default (${d.speaker})` : "Windows default"}
+          onChange={(systemAudioDevice, systemAudio) => setPrefs({ systemAudio, systemAudioDevice })}
+        />}
+      />
 
       <Row
         icon={prefs.microphone ? <Mic /> : <MicOff />}
         title="Microphone"
         hint={mics.length ? undefined : "No microphone found"}
-        below={prefs.microphone && mics.length > 1 && <DeviceSelect value={prefs.microphone} options={mics} onChange={(microphone) => setPrefs({ microphone })} />}
-      >
-        <Pill label="Microphone" on={!!prefs.microphone} onChange={(on) => setPrefs({ microphone: on ? (mics[0] ?? null) : null })} />
-      </Row>
+        below={<DeviceSelect label="Microphone" device={prefs.microphone} options={mics} onChange={(microphone) => setPrefs({ microphone })} />}
+      />
 
       <Row
         icon={prefs.camera ? <Camera /> : <CameraOff />}
         title="Camera"
         hint={cams.length ? (prefs.camera ? "Bottom-right of the video" : undefined) : "No camera found"}
-        below={prefs.camera && cams.length > 1 && <DeviceSelect value={prefs.camera} options={cams} onChange={(camera) => setPrefs({ camera })} />}
-      >
-        <Pill label="Camera" on={!!prefs.camera} onChange={(on) => setPrefs({ camera: on ? (cams[0] ?? null) : null })} />
-      </Row>
+        below={<DeviceSelect label="Camera" device={prefs.camera} options={cams} onChange={(camera) => setPrefs({ camera })} />}
+      />
 
       <Row icon={<MousePointer2 />} title="Editable cursor" hint="Drawn smoothly later, any size or none">
         <Pill label="Editable cursor" on={prefs.drawCursor} onChange={(drawCursor) => setPrefs({ drawCursor })} />
@@ -461,14 +480,17 @@ function SourcePicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] min-w-0 flex-col gap-4 p-4 sm:max-w-3xl" aria-describedby={undefined}>
-        <DialogTitle className="sr-only">Choose what to record</DialogTitle>
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 pr-10">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] min-w-0 flex-col gap-3 p-4 sm:max-w-3xl" aria-describedby={undefined}>
+        <DialogTitle className="shrink-0 pr-10">Choose what to record</DialogTitle>
+        <div className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-muted p-1">
           {(["screens", "windows"] as const).map((t) => (
             <button
               key={t}
               type="button"
-              onClick={() => setTab(t)}
+              onClick={() => {
+                setTab(t);
+                if (t !== tab) setChoice(null);
+              }}
               className={cn("rounded-lg py-2 text-sm font-medium transition", tab === t ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground")}
             >
               {t === "screens" ? `Screens (${monitors.length})` : `Windows (${windows.length})`}
@@ -477,9 +499,9 @@ function SourcePicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
         </div>
 
         {tab === "windows" && (
-          <div className="relative">
+          <div className="relative shrink-0">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search windows" className="pl-8" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search windows" placeholder="Search windows" className="pl-8" />
           </div>
         )}
 
@@ -538,7 +560,7 @@ function SourcePicker({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
           {tab === "windows" && !shown.length && <p className="p-8 text-center text-sm text-muted-foreground">No windows found.</p>}
         </div>
 
-        <div className="flex justify-end gap-2">
+        <div className="flex shrink-0 justify-end gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -567,9 +589,9 @@ function SourceCard({ src, title, hint, on, onClick, onPick }: { src: { monitor:
       title={title}
       className={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border-2 bg-card text-left transition hover:border-primary/50", on ? "border-primary" : "border-transparent ring-1 ring-border")}
     >
-      <div className="relative grid aspect-video place-items-center overflow-hidden bg-neutral-900">
+      <div className="relative grid aspect-video w-full place-items-center overflow-hidden bg-neutral-900">
         {pic ? (
-          <img src={pic} alt="" className="size-full object-contain" draggable={false} />
+          <img src={pic} alt="" className="absolute inset-0 size-full object-contain" draggable={false} />
         ) : pic === undefined ? (
           <Loader2 className="size-5 animate-spin text-white/40" />
         ) : (

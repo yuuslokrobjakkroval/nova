@@ -30,7 +30,7 @@ export interface WindowInfo {
 export interface Sources {
   monitors: Monitor[];
   windows: WindowInfo[];
-  devices: { microphones: string[]; cameras: string[]; speaker: string | null };
+  devices: { microphones: string[]; cameras: string[]; speaker: string | null; speakers: string[] };
   nvenc: boolean;
   folder: string | null;
 }
@@ -51,6 +51,7 @@ export interface RecPrefs {
   microphone: string | null; // null = off
   camera: string | null;
   systemAudio: boolean;
+  systemAudioDevice: string | null;
   fps: 30 | 60;
   folder: string | null; // null = Videos\Scaler
   countdown: boolean;
@@ -68,6 +69,7 @@ const DEFAULT_PREFS: RecPrefs = {
   microphone: null,
   camera: null,
   systemAudio: false,
+  systemAudioDevice: null,
   fps: 30,
   folder: null,
   countdown: true,
@@ -150,6 +152,10 @@ export async function loadSources() {
     if (p.monitor === null || !s.monitors.some((m) => m.index === p.monitor)) patch.monitor = s.monitors.find((m) => m.primary)?.index ?? 0;
     if (p.microphone && !s.devices.microphones.includes(p.microphone)) patch.microphone = null;
     if (p.camera && !s.devices.cameras.includes(p.camera)) patch.camera = null;
+    if (p.systemAudioDevice && !s.devices.speakers.includes(p.systemAudioDevice)) {
+      patch.systemAudio = false;
+      patch.systemAudioDevice = null;
+    }
     if (p.window && !s.windows.some((w) => w.hwnd === p.window!.hwnd)) {
       // Windows get new handles when reopened: find the same app and title again.
       const again = s.windows.find((w) => w.exe === p.window!.exe && w.title === p.window!.title);
@@ -219,7 +225,16 @@ async function begin(src: Source) {
   useRec.setState({ phase: "starting", elapsed: 0, bytes: 0 });
   try {
     const path = await rec.start(
-      { source: src, microphone: p.microphone, camera: p.camera, system_audio: p.systemAudio, fps: p.fps, folder, draw_cursor: p.drawCursor },
+      {
+        source: src,
+        microphone: p.microphone,
+        camera: p.camera,
+        system_audio: p.systemAudio,
+        system_audio_device: p.systemAudioDevice,
+        fps: p.fps,
+        folder,
+        draw_cursor: p.drawCursor,
+      },
       p.minimize,
     );
     useRec.setState({ phase: "recording", path });
