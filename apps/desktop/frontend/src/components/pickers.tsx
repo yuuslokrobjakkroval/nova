@@ -70,7 +70,7 @@ export function VoicePicker() {
       <SettingRow
         htmlFor="opt-echo"
         title="Echo cancellation"
-        hint="Removes the sound from your speakers that your microphone picked up. Works on recordings made with Castwell; nothing changes with headphones."
+        hint="Removes the sound from your speakers that your microphone picked up. Works on recordings made with NovaScreen; nothing changes with headphones."
       >
         <Switch id="opt-echo" checked={s.echo_cancel} onCheckedChange={(echo_cancel) => set({ echo_cancel })} />
       </SettingRow>

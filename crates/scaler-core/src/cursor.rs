@@ -115,7 +115,7 @@ impl CursorLog {
 
     /// Recordings made before 0.3.10 logged the press on the recording bar's Stop button
     /// (top middle of the screen, at the very end) as a click, which zoomed in on it. Drop
-    /// clicks there in the last 1.5 s. Newer recordings never log presses on Castwell itself.
+    /// clicks there in the last 1.5 s. Newer recordings never log presses on NovaScreen itself.
     pub fn drop_stop_clicks(&mut self) {
         let end = self.moves.last().map_or(0, |m| m.0).max(self.clicks.last().map_or(0, |c| c.0));
         let m = self.monitor;

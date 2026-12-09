@@ -184,7 +184,7 @@ fn open_hud(handle: &AppHandle, monitor: Option<usize>) -> tauri::Result<()> {
         .or(monitors.first())
         .copied();
     let w = crate::dev_args(WebviewWindowBuilder::new(handle, "hud", WebviewUrl::default()))
-        .title("Castwell recording")
+        .title("NovaScreen recording")
         .initialization_script("window.__SCALER_VIEW__ = 'hud';")
         .decorations(false)
         .transparent(true)

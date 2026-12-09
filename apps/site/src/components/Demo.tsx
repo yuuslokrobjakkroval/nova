@@ -135,7 +135,7 @@ export function Demo() {
             strokeLinejoin="round"
           />
         </svg>
-        <span>Castwell</span>
+        <span>NovaScreen</span>
       </div>
 
       <figure className="phone">

@@ -282,7 +282,7 @@ fn main() {
             let as_bar = bar::starts_as_bar(a.handle());
             #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(a, "main", WebviewUrl::default())
-                .title("Castwell")
+                .title("NovaScreen")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(960.0, 640.0)
                 .visible(!as_bar);
@@ -361,5 +361,5 @@ fn main() {
             editor::editor_proxy,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running the Castwell app");
+        .expect("error while running the NovaScreen app");
 }

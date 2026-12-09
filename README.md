@@ -1,6 +1,6 @@
-# Castwell
+# NovaScreen
 
-Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Scaler; the code still uses the `scaler` names.)
+Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Castwell, and before that Scaler; the code still uses the `scaler` names.)
 
 **[Download for Windows](https://github.com/yuuslokrobjakkroval/scaler/releases/latest)**
 

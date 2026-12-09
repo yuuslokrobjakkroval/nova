@@ -109,7 +109,7 @@ function Brand() {
     <div className="flex items-center gap-2.5">
       <img src="/logo.png" alt="" className="size-8 rounded-lg" />
       <div className="leading-tight">
-        <div className="text-sm font-semibold tracking-tight">Castwell</div>
+        <div className="text-sm font-semibold tracking-tight">NovaScreen</div>
         <div className="text-[11px] text-sidebar-foreground/50">Sharper tutorial videos</div>
       </div>
     </div>
@@ -162,7 +162,7 @@ export function AppSidebar() {
                   ? "Click to install and restart"
                   : update.total
                     ? `${Math.round((update.downloaded / update.total) * 100)}%`
-                    : "Castwell restarts by itself"}
+                    : "NovaScreen restarts by itself"}
               </span>
             </span>
           </button>

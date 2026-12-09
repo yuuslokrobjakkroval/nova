@@ -15,7 +15,7 @@ import { RegionPicker } from "@/overlays/region";
 const view = (window as unknown as { __SCALER_VIEW__?: string }).__SCALER_VIEW__;
 if (view) {
   document.documentElement.classList.add("overlay");
-  document.title = view === "hud" ? "Castwell recording" : view === "bar" ? "Castwell" : "Select an area";
+  document.title = view === "hud" ? "NovaScreen recording" : view === "bar" ? "NovaScreen" : "Select an area";
 }
 
 // Desktop app: no browser context menu, except on text people may want to copy.

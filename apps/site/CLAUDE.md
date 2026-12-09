@@ -4,7 +4,7 @@ Guidance for Claude Code when working in `apps/site/`.
 
 ## Project
 
-The download page for **Castwell**, the Windows desktop app in this repo (`apps/desktop`; the code still
+The download page for **NovaScreen**, the Windows desktop app in this repo (`apps/desktop`; the code still
 uses the old name `scaler`). One static page: hero with an animated demo, platform outputs, features, how it
 works, requirements, FAQ, final call to action. No routing, no backend, no accounts.
 
@@ -51,7 +51,7 @@ line width.
 - `src/lib/release.ts`: `useLatestRelease()` asks the GitHub API for the latest release of
   `yuuslokrobjakkroval/scaler` and returns the `*_x64-setup.exe` asset's direct link, version, size and date.
   Until it answers (or if it fails) the download buttons link to `.../releases/latest`, so they always work.
-  The installer name comes from `scripts/release.ps1` (`Castwell_<version>_x64-setup.exe`); if that naming
+  The installer name comes from `scripts/release.ps1` (`NovaScreen_<version>_x64-setup.exe`); if that naming
   changes, update the regex here.
 - `src/lib/utils.ts`: `cn()` (clsx + tailwind-merge). Combine class names with it, not template strings.
 - `public/`: `logo.png` (copy of `apps/desktop/frontend/public/logo.png`) and `favicon.png`.
@@ -62,7 +62,7 @@ reference public files through `import.meta.env.BASE_URL`, never with a leading 
 
 ## Styling rules
 
-Colours are HeroUI theme variables, set to Castwell's palette in `src/index.css` (`:root`, unlayered so they beat
+Colours are HeroUI theme variables, set to NovaScreen's palette in `src/index.css` (`:root`, unlayered so they beat
 HeroUI's layered defaults; `index.html` sets `class="dark" data-theme="dark"`). Use HeroUI's class names:
 `bg-background`, `bg-background-secondary` (alternate sections), `text-foreground`, `bg-surface` (cards),
 `text-muted` (secondary text: in HeroUI `muted` is a text colour), `text-accent` / `bg-accent` (brand teal),

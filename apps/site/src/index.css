@@ -14,7 +14,7 @@
   --color-discord: #8b8cff;
 }
 
-/* HeroUI's theme variables, set to Castwell's palette: the app's dark theme and the logo's
+/* HeroUI's theme variables, set to NovaScreen's palette: the app's dark theme and the logo's
    teal-to-indigo gradient. HeroUI declares its defaults inside cascade layers, so these unlayered
    declarations win. The page is dark-only (index.html sets class="dark" data-theme="dark").
    Tailwind classes follow from them: bg-background, bg-surface, text-muted, bg-accent, border-border… */

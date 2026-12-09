@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Castwell",
+  "productName": "NovaScreen",
   "version": "0.3.13",
   "identifier": "app.scaler.desktop",
   "build": {

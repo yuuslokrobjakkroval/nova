@@ -367,7 +367,7 @@ export function SettingsBody() {
                   step={0.05}
                   onChange={(v) => set({ system_volume: v })}
                 />
-                <p className="text-xs text-muted-foreground">App sounds, music and videos playing while you record with Castwell. Older recordings and OBS files have them mixed in, so this does not apply there.</p>
+                <p className="text-xs text-muted-foreground">App sounds, music and videos playing while you record with NovaScreen. Older recordings and OBS files have them mixed in, so this does not apply there.</p>
               </div>
 
               <div className="flex items-center justify-between gap-3">

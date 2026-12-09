@@ -18,7 +18,7 @@ export function LoginPage() {
       <Card className="relative w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <img src="/logo.png" alt="" className="mx-auto mb-2 size-12 rounded-xl" />
-          <CardTitle className="text-xl">Castwell</CardTitle>
+          <CardTitle className="text-xl">NovaScreen</CardTitle>
           <CardDescription>Sharper tutorial videos for TikTok, YouTube and Discord.</CardDescription>
         </CardHeader>
         <CardContent>

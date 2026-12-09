@@ -98,7 +98,7 @@ impl Poller {
             Shape::Arrow
         };
         let buttons = Self::down(0x01) as u8 | (Self::down(0x02) as u8) << 1;
-        // Pressing on Castwell itself (the recording bar's Stop, ...) is not part of the video.
+        // Pressing on NovaScreen itself (the recording bar's Stop, ...) is not part of the video.
         let own = buttons != 0 && own_window_at(p);
         // Any keyboard key (0x08 and up; 0x01-0x07 are mouse buttons) newly pressed?
         let mut key_pressed = false;

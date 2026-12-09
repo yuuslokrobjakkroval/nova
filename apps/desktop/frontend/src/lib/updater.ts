@@ -68,7 +68,7 @@ export async function checkForUpdate(quiet = false) {
       // Once per version: the regular checks would otherwise repeat it.
       if (announced !== u.version) {
         announced = u.version;
-        toast.info(`Castwell ${u.version} is available`, {
+        toast.info(`NovaScreen ${u.version} is available`, {
           description: "Installs over this version and restarts. Your recordings and settings stay.",
           action: { label: "Update now", onClick: () => void installUpdate() },
           duration: 20000,

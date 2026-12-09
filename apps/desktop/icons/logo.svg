@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1fb8a2"/>
+      <stop offset="0.5" stop-color="#3b9bd0"/>
+      <stop offset="1" stop-color="#5552e6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.47" r="0.42">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="220" fill="url(#bg)"/>
+  <rect x="40" y="40" width="944" height="944" rx="220" fill="url(#glow)"/>
+  <!-- the screen -->
+  <rect x="206" y="268" width="612" height="436" rx="76" fill="none" stroke="#fff" stroke-width="60"/>
+  <!-- its stand -->
+  <path d="M414 806 H610" stroke="#fff" stroke-width="60" stroke-linecap="round"/>
+  <!-- the nova: a four-point spark in the middle of the screen -->
+  <path d="M512 352 Q530 466 646 486 Q530 506 512 620 Q494 506 378 486 Q494 466 512 352 Z" fill="#fff"/>
+  <!-- a small spark beside it -->
+  <path d="M688 344 Q693 373 722 378 Q693 383 688 412 Q683 383 654 378 Q683 373 688 344 Z" fill="#fff" opacity="0.9"/>
+</svg>

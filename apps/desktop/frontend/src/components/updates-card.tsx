@@ -42,7 +42,7 @@ export function UpdatesCard() {
       <CardHeader>
         <CardTitle>Updates</CardTitle>
         <CardDescription>
-          You have Castwell <span className="font-mono text-foreground">{u.current || "…"}</span>
+          You have NovaScreen <span className="font-mono text-foreground">{u.current || "…"}</span>
         </CardDescription>
         <CardAction>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void checkForUpdate()}>
@@ -58,9 +58,9 @@ export function UpdatesCard() {
                 <Sparkles className="size-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">Castwell {u.version} is available</div>
+                <div className="text-sm font-medium">NovaScreen {u.version} is available</div>
                 <div className="text-xs text-muted-foreground">
-                  {u.date ? `Released ${new Date(u.date).toLocaleDateString()}. ` : ""}Installing takes under a minute; Castwell restarts by itself.
+                  {u.date ? `Released ${new Date(u.date).toLocaleDateString()}. ` : ""}Installing takes under a minute; NovaScreen restarts by itself.
                 </div>
               </div>
               {u.phase === "available" && (
@@ -81,7 +81,7 @@ export function UpdatesCard() {
             )}
             {u.phase === "installing" && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" /> Installing… Castwell closes and opens again.
+                <Loader2 className="size-3.5 animate-spin" /> Installing… NovaScreen closes and opens again.
               </div>
             )}
           </div>
@@ -101,7 +101,7 @@ export function UpdatesCard() {
           </div>
         ) : null}
 
-        <SettingRow htmlFor="auto-update" title="Check for updates automatically" hint="When Castwell starts. Nothing is installed without you pressing Install.">
+        <SettingRow htmlFor="auto-update" title="Check for updates automatically" hint="When NovaScreen starts. Nothing is installed without you pressing Install.">
           <Switch id="auto-update" checked={auto} onCheckedChange={(v) => setUi({ autoUpdate: v })} />
         </SettingRow>
       </CardContent>
@@ -111,7 +111,7 @@ export function UpdatesCard() {
           <AlertDialogHeader>
             <AlertDialogTitle>Install while exporting?</AlertDialogTitle>
             <AlertDialogDescription>
-              {active} recording{active === 1 ? " is" : "s are"} still in the queue. Installing closes Castwell and stops the current export; it starts again after the update.
+              {active} recording{active === 1 ? " is" : "s are"} still in the queue. Installing closes NovaScreen and stops the current export; it starts again after the update.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -75,7 +75,7 @@ export const outputs = [
 export const steps = [
   {
     title: 'Record',
-    text: 'Pick a screen or an area and press record. Castwell captures the picture, your mic and the system sound, and logs the cursor.',
+    text: 'Pick a screen or an area and press record. NovaScreen captures the picture, your mic and the system sound, and logs the cursor.',
   },
   {
     title: 'Edit',
@@ -88,7 +88,7 @@ export const steps = [
 ]
 
 export const faq: { q: string; a: ReactNode }[] = [
-  { q: 'Is Castwell free?', a: 'Yes. There is no account, no watermark and no time limit.' },
+  { q: 'Is NovaScreen free?', a: 'Yes. There is no account, no watermark and no time limit.' },
   {
     q: 'Windows says "Windows protected your PC". Is that safe?',
     a: (
@@ -100,15 +100,15 @@ export const faq: { q: string; a: ReactNode }[] = [
   },
   {
     q: 'Can I use recordings from OBS?',
-    a: "Yes. Drop any recording on the window to open it in the editor. Recordings from Castwell's own recorder get the most out of it, because it also logs the cursor and keeps the system sound separate for echo removal.",
+    a: "Yes. Drop any recording on the window to open it in the editor. Recordings from NovaScreen's own recorder get the most out of it, because it also logs the cursor and keeps the system sound separate for echo removal.",
   },
   {
     q: 'Does it upload my videos anywhere?',
-    a: 'No. Recording, editing, captions and exports all run on your PC. The only thing Castwell asks the internet for is whether a new version is out, and you can turn that off.',
+    a: 'No. Recording, editing, captions and exports all run on your PC. The only thing NovaScreen asks the internet for is whether a new version is out, and you can turn that off.',
   },
-  { q: 'Is there a Mac or Linux version?', a: 'Not yet. Castwell is Windows only for now.' },
+  { q: 'Is there a Mac or Linux version?', a: 'Not yet. NovaScreen is Windows only for now.' },
   {
     q: 'How do updates work?',
-    a: 'Castwell checks for a new version when it starts and every few hours. One click installs it over the current version, and it waits until you finish recording or exporting.',
+    a: 'NovaScreen checks for a new version when it starts and every few hours. One click installs it over the current version, and it waits until you finish recording or exporting.',
   },
 ]

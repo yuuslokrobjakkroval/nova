@@ -47,7 +47,7 @@ function Nav({ release }: { release: Release | null }) {
           className="inline-flex items-center gap-2.5 text-[17px] font-semibold no-underline"
         >
           <img src={logo} alt="" width={28} height={28} className="rounded-[7px]" />
-          Castwell
+          NovaScreen
         </a>
         <nav className="ml-auto hidden gap-6 text-sm md:flex">
           {[
@@ -86,7 +86,7 @@ function Hero({ release }: { release: Release | null }) {
           <span className="text-grad">ready for every feed.</span>
         </h1>
         <p className="mx-auto mt-5 max-w-[620px] text-[clamp(17px,2vw,19px)] text-muted">
-          Record a tutorial once. Castwell zooms in where you click, cleans up your voice, adds
+          Record a tutorial once. NovaScreen zooms in where you click, cleans up your voice, adds
           captions, and exports sharp videos for TikTok, YouTube and Discord on your own PC.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -104,7 +104,7 @@ function Hero({ release }: { release: Release | null }) {
         </p>
         {notWindows && (
           <p className="mt-2 text-[13px] text-warning">
-            Castwell runs on Windows. Open this page on your PC to install it.
+            NovaScreen runs on Windows. Open this page on your PC to install it.
           </p>
         )}
         <Demo />
@@ -137,7 +137,7 @@ function Features() {
       <div className={wrap}>
         <SectionTitle
           title="Everything a tutorial needs, done for you"
-          sub="Castwell knows where your cursor was and when you clicked, so most of the editing happens before you open the editor."
+          sub="NovaScreen knows where your cursor was and when you clicked, so most of the editing happens before you open the editor."
         />
         <div className="mt-[52px] grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => (
@@ -201,7 +201,7 @@ function Requirements() {
         <CopyButton text="winget install Gyan.FFmpeg" />
       </>,
     ],
-    ['Graphics', 'An NVIDIA GPU makes exports much faster. Without one, Castwell uses the CPU.'],
+    ['Graphics', 'An NVIDIA GPU makes exports much faster. Without one, NovaScreen uses the CPU.'],
     ['Captions', 'Optional. The System page shows what is set up and what is missing.'],
   ]
   return (
@@ -210,7 +210,7 @@ function Requirements() {
         <div>
           <h2 className="text-[clamp(30px,4vw,42px)] leading-tight font-bold">What you need</h2>
           <p className="mt-3.5 max-w-[620px] text-[17px] text-muted">
-            Castwell installs in a few seconds and updates itself when a new version is out. Your
+            NovaScreen installs in a few seconds and updates itself when a new version is out. Your
             recordings and settings are kept.
           </p>
         </div>
@@ -294,7 +294,7 @@ function Footer() {
       <div className={cn(wrap, 'flex flex-wrap items-center gap-[18px]')}>
         <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
           <img src={logo} alt="" width={20} height={20} className="rounded-[5px]" />
-          Castwell
+          NovaScreen
         </span>
         <span>Record, edit and export screen tutorials.</span>
         <Link

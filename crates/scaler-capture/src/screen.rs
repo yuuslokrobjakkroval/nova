@@ -229,10 +229,10 @@ impl Plan {
         let (capture, area) = capture_filter(&o.source, fps, !o.draw_cursor)?;
 
         let stamp = timestamp();
-        let mut final_path = o.folder.join(format!("Castwell {stamp}.mkv"));
+        let mut final_path = o.folder.join(format!("NovaScreen {stamp}.mkv"));
         let mut n = 2;
         while final_path.exists() {
-            final_path = o.folder.join(format!("Castwell {stamp} ({n}).mkv"));
+            final_path = o.folder.join(format!("NovaScreen {stamp} ({n}).mkv"));
             n += 1;
         }
         let stem = final_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

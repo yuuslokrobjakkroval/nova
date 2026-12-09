@@ -1,10 +1,12 @@
-; Castwell was called Scaler up to 0.3.7, and Windows keeps that install under the old
-; name. After installing Castwell, remove the old copy (program files and shortcuts
-; only) and add a Castwell Start menu shortcut. Settings, recordings and the editor data stay (they belong to the app id, which
-; did not change, and the old uninstaller deletes them only with /DELETEAPPDATA).
+; NovaScreen was called Scaler up to 0.3.7 and Castwell up to 0.3.13, and Windows keeps each
+; of those installs under its own name. After installing NovaScreen, remove any old copy
+; (program files and shortcuts only) and add a NovaScreen Start menu shortcut. Settings,
+; recordings and the editor data stay: they belong to the app id (app.scaler.desktop), which
+; never changed, and the old uninstallers delete them only with /DELETEAPPDATA.
 
-!macro NSIS_HOOK_POSTINSTALL
-  ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Scaler" "InstallLocation"
+; Removes the install registered under an old product name, if there is one.
+!macro NOVASCREEN_REMOVE_OLD OLDNAME
+  ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDNAME}" "InstallLocation"
   ${If} $R1 != ""
     ; The location is stored with quotes.
     StrCpy $R2 $R1 1
@@ -19,12 +21,20 @@
       Delete "$R1\uninstall.exe"
       RMDir "$R1"
     ${EndIf}
-    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Scaler"
-    ; An update only refreshes shortcuts that already exist, and the old ones were
-    ; called Scaler (removed above): make the Castwell one.
-    ${IfNot} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-      CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-      !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-    ${EndIf}
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLDNAME}"
+    StrCpy $R3 "1"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  StrCpy $R3 "0"
+  !insertmacro NOVASCREEN_REMOVE_OLD "Scaler"
+  !insertmacro NOVASCREEN_REMOVE_OLD "Castwell"
+  ; An update only refreshes shortcuts that already exist, and the old ones had the old
+  ; name (removed above): make the NovaScreen one.
+  ${If} $R3 == "1"
+  ${AndIfNot} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   ${EndIf}
 !macroend

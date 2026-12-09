@@ -241,7 +241,7 @@ function RecordBar() {
         {why ?? (
           <>
             Or press <kbd className="rounded border bg-muted px-1 font-sans text-[11px]">{HOTKEY_LABEL}</kbd> anywhere to start and stop.
-            {prefs.minimize && " Castwell steps aside; a small bar keeps the timer."}
+            {prefs.minimize && " NovaScreen steps aside; a small bar keeps the timer."}
           </>
         )}
       </p>

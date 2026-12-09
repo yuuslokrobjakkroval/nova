@@ -1,4 +1,4 @@
-# Castwell download page: build with Node, serve the static files with nginx.
+# NovaScreen download page: build with Node, serve the static files with nginx.
 # Build context is this folder (apps/site). In Dokploy: Build Type "Dockerfile",
 # Dockerfile Path "apps/site/Dockerfile", Docker Context Path "apps/site", container port 80.
 
