@@ -7,7 +7,7 @@ import { create } from "zustand";
 
 import { backend, errorText, on } from "./backend";
 import { basename } from "./format";
-import { addPaths } from "./store";
+import { addPaths, useStore } from "./store";
 import type { Monitor } from "./types";
 
 export type RecMode = "screen" | "area" | "window";
@@ -36,7 +36,8 @@ export interface Sources {
 }
 
 export type RecEvent =
-  | { kind: "recording"; path: string; elapsed_s: number; bytes: number }
+  | { kind: "recording"; path: string; elapsed_s: number; bytes: number; marks: number }
+  | { kind: "marked"; elapsed_s: number; marks: number }
   | { kind: "finishing" }
   | { kind: "saved"; path: string; cursor: string | null; duration_s: number; warning: string | null }
   | { kind: "failed"; error: string };
@@ -105,6 +106,8 @@ interface RecStore {
   count: number; // countdown number
   elapsed: number;
   bytes: number;
+  /** Moments marked with the clip hotkey in this recording. */
+  marks: number;
   path: string | null;
   last: LastTake | null;
   setPrefs: (p: Partial<RecPrefs>) => void;
@@ -118,6 +121,7 @@ export const useRec = create<RecStore>((set, get) => ({
   count: 0,
   elapsed: 0,
   bytes: 0,
+  marks: 0,
   path: null,
   last: null,
   setPrefs: (p) => {
@@ -128,6 +132,8 @@ export const useRec = create<RecStore>((set, get) => ({
 }));
 
 export const HOTKEY_LABEL = "Ctrl + Shift + F9";
+/** Marks the last seconds of a recording as a clip (apps/desktop/src/record.rs CLIP_HOTKEY). */
+export const CLIP_HOTKEY_LABEL = "Ctrl + Shift + F10";
 
 export const rec = {
   sources: () => invoke<Sources>("rec_sources"),
@@ -135,6 +141,8 @@ export const rec = {
   status: () => invoke<{ running: boolean; last: RecEvent | null }>("rec_status"),
   start: (opts: unknown, minimize: boolean) => invoke<string>("rec_start", { opts, minimize }),
   stop: () => invoke<void>("rec_stop"),
+  /** Mark the moment just recorded as a clip; false when nothing is recording. */
+  mark: () => invoke<boolean>("rec_mark"),
   pickRegion: (monitor: number) => invoke<void>("rec_pick_region", { monitor }),
   regionDone: (area: Area | null) => invoke<void>("rec_region_done", { area }),
 };
@@ -222,7 +230,7 @@ async function begin(src: Source) {
   const p = useRec.getState().prefs;
   const folder = p.folder ?? useRec.getState().sources?.folder;
   if (!folder) return void toast.error("Choose a folder for recordings first.");
-  useRec.setState({ phase: "starting", elapsed: 0, bytes: 0 });
+  useRec.setState({ phase: "starting", elapsed: 0, bytes: 0, marks: 0 });
   try {
     const path = await rec.start(
       {
@@ -275,7 +283,9 @@ export async function pickArea() {
 
 function onRec(ev: RecEvent) {
   if (ev.kind === "recording") {
-    useRec.setState((s) => ({ phase: s.phase === "finishing" ? "finishing" : "recording", elapsed: ev.elapsed_s, bytes: ev.bytes, path: ev.path }));
+    useRec.setState((s) => ({ phase: s.phase === "finishing" ? "finishing" : "recording", elapsed: ev.elapsed_s, bytes: ev.bytes, marks: ev.marks ?? 0, path: ev.path }));
+  } else if (ev.kind === "marked") {
+    useRec.setState({ marks: ev.marks });
   } else if (ev.kind === "finishing") {
     useRec.setState({ phase: "finishing" });
   } else if (ev.kind === "saved") {
@@ -285,6 +295,9 @@ function onRec(ev: RecEvent) {
       toast.success(`Recording saved: ${basename(ev.path)}`, {
         action: { label: "Show", onClick: () => void backend.reveal(ev.path) },
       });
+    const marks = useRec.getState().marks;
+    if (marks > 0 && !useStore.getState().settings.clips)
+      toast.info(`${marks} moment${marks === 1 ? "" : "s"} marked for clips. Turn on Auto clips in the export settings to export them.`, { duration: 10000 });
     if (useRec.getState().prefs.autoQueue) void addPaths([ev.path]);
   } else if (ev.kind === "failed") {
     useRec.setState({ phase: "idle" });

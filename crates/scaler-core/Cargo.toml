@@ -13,4 +13,8 @@ ndarray = "0.17"
 realfft = "3.1"
 serde.workspace = true
 serde_json.workspace = true
+# The Claude API, which picks auto clips from the transcript.
+ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }
+# With ring, as the rest of the workspace (aws-lc would need CMake to build).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 thiserror.workspace = true

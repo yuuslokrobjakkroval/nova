@@ -9,14 +9,15 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{self, AudioLevel};
-use crate::captions::{self, AssStyle, Grouping, Line};
+use crate::captions::{self, AssStyle, Grouping, Line, Word};
+use crate::clips::{self, Clip, ClipSettings};
 use crate::cursor::CursorLog;
 use crate::cuts::{self, Analysis, CutPlan, CutSettings, Span};
 use crate::encoder::{self, Encoder};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, WorkDir};
 use crate::filters::{self, Look};
-use crate::parts::{self, Chapter};
+use crate::parts::{self, Boundary, Chapter};
 use crate::preset::{self, Platform, Reframe};
 use crate::probe::{self, MediaInfo};
 use crate::render::{self, Layout, RenderJob};
@@ -71,6 +72,12 @@ pub struct Options {
     /// Draft YouTube chapters from clear breaks, titled from the captions.
     pub chapters: bool,
     pub chapter_min_s: f64,
+    /// Export the best moments as short vertical clips: Claude's picks from the
+    /// transcript (with an API key) and the moments marked with the clip hotkey.
+    #[serde(default)]
+    pub clips: bool,
+    #[serde(default)]
+    pub clip: ClipSettings,
 }
 
 impl Default for Options {
@@ -97,6 +104,8 @@ impl Default for Options {
             part_max_s: 180.0,
             chapters: false,
             chapter_min_s: 60.0,
+            clips: false,
+            clip: ClipSettings::default(),
         }
     }
 }
@@ -128,6 +137,9 @@ impl Options {
         if self.chapter_min_s < 10.0 {
             return bad("YouTube chapters must be at least 10 s long".into());
         }
+        if self.clips {
+            self.clip.validate()?;
+        }
         Ok(())
     }
 }
@@ -141,7 +153,9 @@ pub enum Stage {
     MeasureAudio,
     PrepareSpeech,
     Transcribe,
+    PickClips,
     Encode(Platform),
+    EncodeClips,
 }
 
 impl Stage {
@@ -154,7 +168,9 @@ impl Stage {
             Stage::MeasureAudio => "Measuring audio loudness".into(),
             Stage::PrepareSpeech => "Preparing speech".into(),
             Stage::Transcribe => "Transcribing captions".into(),
+            Stage::PickClips => "Picking the best moments".into(),
             Stage::Encode(p) => format!("Encoding {p}"),
+            Stage::EncodeClips => "Encoding clips".into(),
         }
     }
 }
@@ -185,6 +201,8 @@ pub struct Summary {
     pub parts: usize,
     pub chapters: usize,
     pub captions: bool,
+    #[serde(default)]
+    pub clips: usize,
 }
 
 /// Everything learned about the input that every preset shares.
@@ -203,6 +221,10 @@ pub struct Prepared {
     /// Output times at which TikTok/Discord exports are split (empty: one file).
     pub split: Vec<f64>,
     pub chapters: Vec<Chapter>,
+    /// The moments to export as clips (sorted, apart).
+    pub clips: Vec<Clip>,
+    /// Set by `into_clips`: the timeline is the clips back to back, `split` between them.
+    pub clip_mode: bool,
     pub workdir: WorkDir,
 }
 
@@ -243,19 +265,83 @@ impl Prepared {
             .into(),
             parts: self.split.len() + 1,
             chapters: self.chapters.len(),
-            captions: self.captions.is_some(),
+            captions: opts.captions && self.captions.is_some(),
+            clips: self.clips.len(),
         }
+    }
+
+    /// The same recording cut down to its clips, back to back: one encode makes every
+    /// clip, and the segment muxer writes each to a file of its own (as with parts).
+    /// Captions move with the clips; chapters go.
+    pub fn into_clips(mut self) -> Prepared {
+        let old = self.cuts.clone();
+        let spans: Vec<Span> = self.clips.iter().map(|c| Span { start: old.to_source(c.start), end: old.to_source(c.end) }).collect();
+        let mut outside = Vec::new();
+        let mut at = 0.0;
+        for s in &spans {
+            if s.start > at {
+                outside.push(Span { start: at, end: s.start });
+            }
+            at = f64::max(at, s.end);
+        }
+        if at < old.source_duration {
+            outside.push(Span { start: at, end: old.source_duration });
+        }
+        let cuts = old.without(&outside);
+        let starts: Vec<f64> = spans.iter().map(|s| cuts.from_source(s.start)).collect();
+        self.split = starts.iter().skip(1).copied().collect();
+        // Each clip's captions on their own, so no caption runs over into the next clip.
+        self.captions = self.captions.take().map(|lines| {
+            let words: Vec<&Word> = lines.iter().flat_map(|l| l.words.iter()).collect();
+            let mut out = Vec::new();
+            for s in &spans {
+                let inside: Vec<Word> = words
+                    .iter()
+                    .filter_map(|w| {
+                        let (a, b) = (old.to_source(w.start), old.to_source(w.end));
+                        let mid = (a + b) / 2.0;
+                        (mid >= s.start && mid < s.end).then(|| {
+                            let start = cuts.from_source(a.max(s.start));
+                            Word { start, end: cuts.from_source(b.min(s.end)).max(start), text: w.text.clone() }
+                        })
+                    })
+                    .collect();
+                out.extend(captions::group(&inside, Grouping::default()));
+            }
+            out
+        });
+        let ends: Vec<f64> = starts.iter().skip(1).copied().chain([cuts.output_duration()]).collect();
+        for ((c, &start), &end) in self.clips.iter_mut().zip(&starts).zip(&ends) {
+            (c.start, c.end) = (start, end);
+        }
+        self.cuts = cuts;
+        self.chapters.clear();
+        self.clip_mode = true;
+        self
     }
 }
 
 /// `x.tiktok.mp4` -> `x.tiktok.part2.mp4`.
 pub fn part_path(output: &Path, k: usize) -> PathBuf {
+    segment_path(output, "part", k)
+}
+
+/// `x.tiktok.mp4` -> `x.tiktok.clip2.mp4`.
+pub fn clip_path(output: &Path, k: usize) -> PathBuf {
+    segment_path(output, "clip", k)
+}
+
+fn segment_path(output: &Path, label: &str, k: usize) -> PathBuf {
     let stem = output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    output.with_file_name(format!("{stem}.part{k}.mp4"))
+    output.with_file_name(format!("{stem}.{label}{k}.mp4"))
+}
+
+fn segment_label(prep: &Prepared) -> &'static str {
+    if prep.clip_mode { "clip" } else { "part" }
 }
 
 fn segmented(platform: Platform, opts: &Options, prep: &Prepared) -> bool {
-    opts.split && platform != Platform::YouTube && !prep.split.is_empty()
+    (prep.clip_mode || (opts.split && platform != Platform::YouTube)) && !prep.split.is_empty()
 }
 
 fn chapters_meta_path(prep: &Prepared) -> PathBuf {
@@ -327,7 +413,7 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
     let workdir = WorkDir::new()?;
 
     // One decoding pass serves dead-air cuts, split points and chapters.
-    let analysis = if (opts.cut_silence || opts.split || opts.chapters) && !dry_run {
+    let analysis = if (opts.cut_silence || opts.split || opts.chapters || opts.clips) && !dry_run {
         on_event(Event::StageStarted(Stage::FindCuts));
         let track = info.has_audio().then_some(voice.speech_track());
         let a = cuts::analyze(&input, track, info.duration_s, &opts.cut, &mut |f| on_event(Event::Progress(f)))?;
@@ -385,11 +471,12 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         level
     };
 
-    let captions = if opts.captions && !dry_run {
+    // Clips need the transcript too (it is burned in only with `captions`).
+    let captions = if (opts.captions || opts.clips) && !dry_run {
         if info.has_audio() {
             Some(transcribe(&input, opts, &cuts, voice, &cleanup, &workdir, on_event)?)
         } else {
-            on_event(Event::Warning("no audio track, so no captions".into()));
+            on_event(Event::Warning(if opts.captions { "no audio track, so no captions" } else { "no audio track to pick clips from" }.into()));
             None
         }
     } else {
@@ -397,7 +484,7 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
     };
 
     let duration = cuts.output_duration();
-    let cands = if opts.split || opts.chapters { parts::candidates(captions.as_deref(), analysis.as_ref(), &cuts) } else { Vec::new() };
+    let cands = if opts.split || opts.chapters || opts.clips { parts::candidates(captions.as_deref(), analysis.as_ref(), &cuts) } else { Vec::new() };
     if std::env::var_os("SCALER_DEBUG").is_some() {
         let list: Vec<String> = cands.iter().filter(|b| b.strength >= 0.8).map(|b| format!("{}={:.2}", parts::timestamp(b.t), b.strength)).collect();
         on_event(Event::Info(format!("boundaries (strength >= 0.8): {}", list.join(" "))));
@@ -428,7 +515,62 @@ pub fn prepare(input: &Path, opts: &Options, dry_run: bool, on_event: &mut dyn F
         Vec::new()
     };
 
-    Ok(Prepared { input, info, encoder, voice, cleanup, audio, cuts, cursor, captions, analysis, split, chapters, workdir })
+    let clips = if opts.clips && !dry_run { find_clips(&input, opts, captions.as_deref(), &cands, &cuts, on_event) } else { Vec::new() };
+
+    Ok(Prepared { input, info, encoder, voice, cleanup, audio, cuts, cursor, captions, analysis, split, chapters, clips, clip_mode: false, workdir })
+}
+
+/// The moments worth a clip: those marked with the clip hotkey while recording, and
+/// Claude's picks from the transcript. Never fails the job: problems become warnings.
+fn find_clips(input: &Path, opts: &Options, lines: Option<&[Line]>, cands: &[Boundary], cuts: &CutPlan, on_event: &mut dyn FnMut(Event)) -> Vec<Clip> {
+    let duration = cuts.output_duration();
+    let marks: Vec<f64> = opts
+        .cursor_log
+        .clone()
+        .or_else(|| CursorLog::find_for(input))
+        .and_then(|p| CursorLog::load(&p).ok())
+        .map(|log| log.marks.iter().map(|&ms| cuts.from_source(ms as f64 / 1000.0)).collect())
+        .unwrap_or_default();
+    let marked = clips::from_marks(&marks, lines, cands, duration, &opts.clip);
+    if !marked.is_empty() {
+        on_event(Event::Info(format!("{} moment(s) marked with the clip hotkey", marked.len())));
+    }
+    let ai = match (lines, clips::api_key()) {
+        _ if opts.clip.count == 0 => Vec::new(),
+        (None, _) => Vec::new(),
+        (Some(_), None) => {
+            on_event(Event::Warning(
+                "no Claude API key, so no clips were picked (add one under System, or set ANTHROPIC_API_KEY); only marked moments are clipped".into(),
+            ));
+            Vec::new()
+        }
+        (Some(lines), Some(key)) => {
+            let sents = clips::sentences(lines);
+            if sents.len() < 3 {
+                on_event(Event::Info("too little speech to pick clips from".into()));
+                Vec::new()
+            } else {
+                on_event(Event::StageStarted(Stage::PickClips));
+                on_event(Event::Info(format!("sending the transcript ({} sentences, words only) to {}", sents.len(), clips::MODEL)));
+                let asked = clips::ask_claude(&key, &sents, &opts.clip, opts.caption_prompt.as_deref());
+                on_event(Event::StageFinished(Stage::PickClips));
+                match asked {
+                    Ok(picks) => clips::place(&picks, &sents, cands, duration, &opts.clip),
+                    Err(e) => {
+                        on_event(Event::Warning(format!("could not pick clips: {e}")));
+                        Vec::new()
+                    }
+                }
+            }
+        }
+    };
+    let all = clips::merge(marked, ai);
+    if all.is_empty() {
+        on_event(Event::Info("no clips: nothing stood out on its own".into()));
+    } else {
+        on_event(Event::Info(format!("{} clip(s):\n{}", all.len(), clips::describe(&all).trim_end())));
+    }
+    all
 }
 
 /// Echo cancellation and AI noise suppression, when chosen and possible: writes
@@ -619,7 +761,7 @@ pub fn build_args(output: &Path, platform: Platform, opts: &Options, prep: &Prep
     a.extend(encoder::video_args(prep.encoder, video.rate, video.fps));
     a.extend(audio_args(platform, info));
     let segments = if segmented(platform, opts, prep) { prep.split.as_slice() } else { &[] };
-    a.extend(container_args(output, segments, chapters_input, prep.encoder)?);
+    a.extend(container_args(output, segments, segment_label(prep), chapters_input, prep.encoder)?);
     Ok(EncodePlan { graph, audio_graph, args: a, width: video.width, height: video.height })
 }
 
@@ -661,7 +803,7 @@ fn audio_args(platform: Platform, info: &MediaInfo) -> Vec<String> {
 
 /// Output file options. With `segments`, one encode writes every part: keyframes are
 /// forced at the split times and the segment muxer starts a new file at each.
-fn container_args(output: &Path, segments: &[f64], chapters_input: Option<usize>, encoder: Encoder) -> Result<Vec<String>> {
+fn container_args(output: &Path, segments: &[f64], label: &str, chapters_input: Option<usize>, encoder: Encoder) -> Result<Vec<String>> {
     let mut a: Vec<String> = Vec::new();
     // Drop the recording's own tags. With chapters, take metadata from the ffmetadata
     // input instead (it has no global tags): `-map_metadata -1` would also blank the titles.
@@ -681,7 +823,7 @@ fn container_args(output: &Path, segments: &[f64], chapters_input: Option<usize>
         a.extend(["-forced-idr".into(), "1".into()]);
     }
     // The pattern is printf-style: escape any % already in the path.
-    let pattern = ffmpeg::path_arg(&part_path(output, 0))?.replace('%', "%%").replace(".part0.mp4", ".part%d.mp4");
+    let pattern = ffmpeg::path_arg(&segment_path(output, label, 0))?.replace('%', "%%").replace(&format!(".{label}0.mp4"), &format!(".{label}%d.mp4"));
     a.extend([
         "-f".into(), "segment".into(), "-segment_times".into(), times,
         "-segment_start_number".into(), "1".into(), "-reset_timestamps".into(), "1".into(),
@@ -758,7 +900,7 @@ fn render_job<'a>(
     tail.extend(audio_args(platform, info));
     let segments = if segmented(platform, opts, prep) { prep.split.as_slice() } else { &[] };
     let chapters = embeds_chapters(platform, prep).then(|| chapters_meta_path(prep));
-    tail.extend(container_args(output, segments, chapters.as_ref().map(|_| 2), prep.encoder)?);
+    tail.extend(container_args(output, segments, segment_label(prep), chapters.as_ref().map(|_| 2), prep.encoder)?);
 
     Ok(RenderJob {
         input: &prep.input,
@@ -826,14 +968,18 @@ fn subtitle_filter(platform: Platform, opts: &Options, prep: &Prepared, w: u32, 
     if platform == Platform::YouTube {
         return Ok(None); // upload the .srt instead: viewers can turn it off
     }
-    let labels: Vec<captions::Label> = if segmented(platform, opts, prep) {
+    let labels: Vec<captions::Label> = if prep.clip_mode {
+        // Each clip's title in the top band.
+        prep.clips.iter().map(|c| captions::Label { start: c.start, end: c.end, text: c.title.clone() }).collect()
+    } else if segmented(platform, opts, prep) {
         let parts = prep.parts();
         let n = parts.len();
         parts.iter().enumerate().map(|(i, p)| captions::Label { start: p.start, end: p.end, text: format!("Part {}/{n}", i + 1) }).collect()
     } else {
         Vec::new()
     };
-    let lines = prep.captions.as_deref().unwrap_or(&[]);
+    // The transcript is also there for clips; it is burned in only when captions are on.
+    let lines = if opts.captions { prep.captions.as_deref().unwrap_or(&[]) } else { &[] };
     if lines.is_empty() && labels.is_empty() {
         return Ok(None);
     }
@@ -912,11 +1058,14 @@ pub fn describe(output: &Path, platform: Platform, opts: &Options, prep: &Prepar
 }
 
 pub fn encode(output: &Path, platform: Platform, opts: &Options, prep: &Prepared, on_event: &mut dyn FnMut(Event)) -> Result<Output> {
-    let output = std::path::absolute(output)?;
+    let mut output = std::path::absolute(output)?;
+    if prep.clip_mode && prep.split.is_empty() {
+        output = clip_path(&output, 1); // one clip: no segments, but the same name
+    }
     if same_file(&prep.input, &output) {
         return Err(Error::Invalid("output would overwrite the input".into()));
     }
-    let stage = Stage::Encode(platform);
+    let stage = if prep.clip_mode { Stage::EncodeClips } else { Stage::Encode(platform) };
     let started = Instant::now();
 
     if embeds_chapters(platform, prep) {
@@ -948,7 +1097,7 @@ pub fn encode(output: &Path, platform: Platform, opts: &Options, prep: &Prepared
     on_event(Event::StageFinished(stage));
 
     let paths: Vec<PathBuf> = if segmented(platform, opts, prep) {
-        (1..=prep.split.len() + 1).map(|k| part_path(&output, k)).collect()
+        (1..=prep.split.len() + 1).map(|k| segment_path(&output, segment_label(prep), k)).collect()
     } else {
         vec![output.clone()]
     };
@@ -1002,6 +1151,8 @@ mod tests {
             analysis: None,
             split: Vec::new(),
             chapters: Vec::new(),
+            clips: Vec::new(),
+            clip_mode: false,
             workdir: WorkDir::new().unwrap(),
         }
     }
@@ -1067,6 +1218,38 @@ mod tests {
         assert!(build(Platform::Discord, &prep(1, 400.0), None).is_err());
         assert!(build_args(Path::new("o.mp4"), Platform::Discord, &opts, &p, Path::new("g.txt"), None).is_ok());
         assert_eq!(part_path(Path::new("C:/v/x.discord.mp4"), 3), PathBuf::from("C:/v/x.discord.part3.mp4"));
+    }
+
+    #[test]
+    fn clips_are_one_encode_cut_into_files() {
+        let mut p = prep(1, 300.0);
+        // Dead air at 100-110 s: keeps 0-100.3 and 109.7-300 (9.4 s removed).
+        p.cuts = CutPlan::from_removable(&[Span { start: 100.0, end: 110.0 }], 300.0, &CutSettings::default());
+        let w = |start: f64, text: &str| Word { start, end: start + 0.5, text: text.into() };
+        p.captions = Some(captions::group(&[w(60.0, "Hello"), w(60.5, "there."), w(170.0, "Inside."), w(250.0, "Outside.")], Grouping::default()));
+        p.chapters = vec![Chapter { start: 0.0, title: "Intro".into() }];
+        let clip = |start: f64, end: f64, title: &str| Clip { start, end, title: title.into(), score: 8, reason: String::new(), source: clips::ClipSource::Ai };
+        // On the output timeline: 50-80 s, and 150-190 s (source 159.4-199.4).
+        p.clips = vec![clip(50.0, 80.0, "First"), clip(150.0, 190.0, "Second")];
+        let p = p.into_clips();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert_eq!(p.cuts.keep.len(), 2);
+        assert!(near(p.cuts.keep[0].start, 50.0) && near(p.cuts.keep[0].end, 80.0), "{:?}", p.cuts.keep);
+        assert!(near(p.cuts.keep[1].start, 159.4) && near(p.cuts.keep[1].end, 199.4), "{:?}", p.cuts.keep);
+        assert!(near(p.output_duration(), 70.0));
+        assert!(p.split.len() == 1 && near(p.split[0], 30.0), "{:?}", p.split);
+        assert!(near(p.clips[1].start, 30.0) && near(p.clips[1].end, 70.0) && p.clips[1].title == "Second");
+        assert!(p.chapters.is_empty() && p.clip_mode);
+        // Captions follow their clip; words outside every clip are gone.
+        let words: Vec<(f64, String)> = p.captions.as_ref().unwrap().iter().flat_map(|l| l.words.iter().map(|w| (w.start, w.text.clone()))).collect();
+        assert_eq!(words.len(), 3, "{words:?}");
+        assert!(near(words[0].0, 10.0) && near(words[2].0, 50.0) && words[2].1 == "Inside.", "{words:?}");
+
+        let plan = build_args(Path::new("C:/v/x.tiktok.mp4"), Platform::TikTok, &Options::default(), &p, Path::new("g.txt"), None).unwrap();
+        let s = plan.args.join(" ");
+        assert!(s.contains("-segment_times 30.000") && s.ends_with("x.tiktok.clip%d.mp4"), "{s}");
+        assert!(plan.graph.contains("trim=start=50.000:end=80.000") && plan.graph.contains("concat=n=2"), "{}", plan.graph);
+        assert_eq!(clip_path(Path::new("C:/v/x.tiktok.mp4"), 2), PathBuf::from("C:/v/x.tiktok.clip2.mp4"));
     }
 
     #[test]

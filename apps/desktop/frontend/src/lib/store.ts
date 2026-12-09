@@ -38,6 +38,12 @@ export interface Settings {
   part_max: number;
   chapters: boolean;
   chapter_min: number;
+  /** Auto clips: Claude's picks from the transcript plus moments marked with the clip hotkey. */
+  clips: boolean;
+  clip_count: number;
+  /** Clip length range as "min-max" seconds. */
+  clip_len: string;
+  clip_replay: number;
   sharpen: number;
   clean_audio: boolean;
   noise: Noise;
@@ -77,6 +83,10 @@ export const DEFAULT_SETTINGS: Settings = {
   part_max: 180,
   chapters: false,
   chapter_min: 60,
+  clips: false,
+  clip_count: 3,
+  clip_len: "20-60",
+  clip_replay: 30,
   sharpen: 0.4,
   clean_audio: true,
   noise: "ai",
@@ -256,6 +266,11 @@ export const useStore = create<Store>((set, get) => ({
       part_max: Number(s.part_max),
       chapters: s.chapters,
       chapter_min: Number(s.chapter_min),
+      clips: s.clips && get().caps.whisper,
+      clip_count: Number(s.clip_count),
+      clip_min: Number(s.clip_len.split("-")[0]) || 20,
+      clip_max: Number(s.clip_len.split("-")[1]) || 60,
+      clip_replay: Number(s.clip_replay) || 30,
       sharpen: Number(s.sharpen),
       clean_audio: s.noise !== "off",
       noise: s.noise,

@@ -167,6 +167,7 @@ fn downloadable(job: &JobView) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = r.outputs.iter().flat_map(|o| o.files.iter().map(|f| f.path.clone())).collect();
     files.extend(r.captions_file.clone());
     files.extend(r.chapters_file.clone());
+    files.extend(r.clip_output.iter().flat_map(|o| o.files.iter().map(|f| f.path.clone())));
     files
 }
 

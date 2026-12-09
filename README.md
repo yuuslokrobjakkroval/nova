@@ -15,7 +15,8 @@ Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for 
 | 3 | Auto-split long videos into parts, YouTube chapters, batch + watch folder | ✅ done |
 | 4 | Desktop app (Tauri 2): queue, drag and drop, cancel, built-in cursor tracker, watch folder | ✅ done |
 | 5 | Web platform (Axum): resumable uploads, live progress, downloads, phone-friendly UI | ✅ done |
-| 6 | Mobile app (Tauri 2 mobile, upload client) | next |
+| 6 | Auto clips: Claude picks the best moments from the transcript, clip hotkey while recording | ✅ done |
+| 7 | Mobile app (Tauri 2 mobile, upload client) | next |
 
 ## Requirements
 
@@ -164,6 +165,7 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 | `--cut-silence` | Shortens pauses only where you are silent **and** the screen is frozen (`--min-pause 1.2`, `--silence-db -38`). Silent typing or installs are kept. |
 | `--captions` | English captions via whisper.cpp: burned into TikTok/Discord (current word highlighted), `<name>.srt` written for YouTube |
 | `--split` | Splits TikTok/Discord exports into parts of at most `--part-max 180` s, cut at the cleanest nearby sentence end / pause / screen change. Each part is labelled "Part k/N". YouTube stays whole. |
+| `--clips` | Exports the best moments as vertical clips of their own (`<name>.tiktok.clip1.mp4`, ...), each titled at the top. Claude picks them from the transcript (`--clip-count 3`, `--clip-min 20`, `--clip-max 60`; needs `ANTHROPIC_API_KEY`), and every moment marked with the clip hotkey while recording becomes one (`--clip-replay 30`: the seconds before the press). See [Auto clips](#auto-clips). |
 | `--chapters` | Drafts YouTube chapters (at least `--chapter-min 60` s apart) at the strongest breaks, titled from the first words spoken. Embedded in the YouTube file and written to `<name>.chapters.txt` to paste into the description. Best with `--captions`. |
 | `--background harbor` | What is behind the recording: `blur` (default, the screen blurred), a gradient (`harbor ember slate moss rose sand`) or `#RRGGBB` |
 | `--padding 0.05 --corners 0.025 --shadow 0.6` | Space around the recording (fraction of the short side), rounded corners, soft drop shadow |
@@ -224,6 +226,26 @@ chapters take the strongest candidates that are far enough apart. `SCALER_DEBUG=
 Example: a 1:52 lesson with section breaks at 0:20, 0:45, 1:08 and 1:30, exported to all three presets with
 captions, 45 s parts and chapters, takes about 2.5 minutes on an RTX 5050 and finds all four breaks.
 
+## Auto clips
+
+With **Auto clips** on (`--clips`), a job also exports the moments that work on their own as short vertical clips,
+with the clip's title in the top band and the captions (when on) below.
+
+- **Picked by Claude.** The recording is transcribed (whisper, as for captions) and the transcript is sent to
+  the Claude API (`claude-opus-5-5`) as numbered sentences. Only the words leave the PC, never the picture or the
+  sound. Claude answers with structured JSON: which sentences each clip runs from and to, a hook title, a score
+  and why. Sentence numbers rather than times mean it cannot invent a moment. Each clip is then cut in the pauses
+  around its first and last sentence (the same breaks `--split` uses), kept within the length range, and
+  overlapping picks lose to the better one. A request costs a few cents; the server-side fallback is on, so a
+  declined request is retried on another model. Set `ANTHROPIC_API_KEY`, or in the desktop app paste a key under
+  **System → Auto clips** (kept as `%LOCALAPPDATA%\scaler\anthropic-key.txt`). Without a key, only marked moments are clipped.
+- **Marked while recording.** Press **Ctrl + Shift + F10** (or the star on the recording bar) right after something
+  worth sharing: the moment is saved in the cursor log (`marks`), and the export clips the `--clip-replay` seconds
+  before the press (30 by default), widened to whole sentences. Marked clips always win over Claude's picks.
+
+All clips come from one encode: the recording is cut down to the clips back to back and the segment muxer writes
+each to its own file, as with parts. Times in the report are on the full-length export's timeline.
+
 ## Recommended OBS settings
 
 - Canvas and output: 2560×1440, 60 fps (extra pixels keep zoomed vertical video sharp)
@@ -260,6 +282,7 @@ crates/
     filters.rs     per-platform video filter graphs
     encoder.rs     NVENC detection, rate control args
     parts.rs       boundary candidates, split points, chapters
+    clips.rs       auto clips: transcript -> Claude API -> clips at natural breaks; clip hotkey marks
     preset.rs      platforms, reframe modes, size targeting
     pipeline.rs    prepare once, encode per platform, progress events
     job.rs         one recording end to end (shared by every front-end), folder scanning

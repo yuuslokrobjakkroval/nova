@@ -51,6 +51,36 @@ fn data_dir() -> PathBuf {
     scaler_core::captions::data_dir()
 }
 
+/// Whether auto clips can ask Claude: "env" (ANTHROPIC_API_KEY is set), "saved", or "none".
+#[tauri::command]
+fn clip_key_status() -> &'static str {
+    if std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.trim().is_empty()) {
+        "env"
+    } else if scaler_core::clips::api_key().is_some() {
+        "saved"
+    } else {
+        "none"
+    }
+}
+
+/// Save the Claude API key for auto clips (in the data folder), or forget it with `None`.
+#[tauri::command]
+fn clip_key_set(key: Option<String>) -> Res<()> {
+    let path = scaler_core::clips::key_path();
+    match key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()) {
+        Some(k) => {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&path, k).map_err(|e| e.to_string())
+        }
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        },
+    }
+}
+
 // ---- files and queue ---------------------------------------------------------
 
 #[derive(Serialize)]
@@ -248,8 +278,16 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if event.state != tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        return;
+                    }
+                    let clip = record::CLIP_HOTKEY.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok_and(|c| &c == shortcut);
+                    if clip {
+                        if let Some(rec) = app.try_state::<record::Rec>() {
+                            record::mark(&rec);
+                        }
+                    } else {
                         let _ = app.emit_to("main", "rec-hotkey", ());
                     }
                 })
@@ -261,8 +299,10 @@ fn main() {
             // Another program (or a second Scaler) may own the hotkey: record without it then.
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
-                if let Err(e) = a.global_shortcut().register(record::HOTKEY) {
-                    eprintln!("recording hotkey {}: {e}", record::HOTKEY);
+                for key in [record::HOTKEY, record::CLIP_HOTKEY] {
+                    if let Err(e) = a.global_shortcut().register(key) {
+                        eprintln!("hotkey {key}: {e}");
+                    }
                 }
             }
             let handle = a.handle().clone();
@@ -321,6 +361,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             doctor,
             data_dir,
+            clip_key_status,
+            clip_key_set,
             add_files,
             list_jobs,
             cancel_job,
@@ -345,6 +387,7 @@ fn main() {
             record::rec_status,
             record::rec_start,
             record::rec_stop,
+            record::rec_mark,
             record::rec_pick_region,
             record::rec_region_done,
             bar::bar_start_get,

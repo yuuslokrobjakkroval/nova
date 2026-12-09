@@ -143,6 +143,26 @@ pub struct JobArgs {
     #[arg(long, default_value_t = 60.0)]
     pub chapter_min: f64,
 
+    /// Export the best moments as vertical clips (<name>.tiktok.clipN.mp4), titled at the top.
+    /// Claude picks them from the transcript (words only; needs ANTHROPIC_API_KEY); moments
+    /// marked with the clip hotkey while recording are always clipped.
+    #[arg(long)]
+    pub clips: bool,
+
+    /// Most clips Claude may pick (0: only marked moments).
+    #[arg(long, default_value_t = 3)]
+    pub clip_count: usize,
+
+    /// Shortest and longest clip Claude may pick, in seconds.
+    #[arg(long, default_value_t = 20.0)]
+    pub clip_min: f64,
+    #[arg(long, default_value_t = 60.0)]
+    pub clip_max: f64,
+
+    /// A marked moment: this many seconds before the clip hotkey press.
+    #[arg(long, default_value_t = 30.0)]
+    pub clip_replay: f64,
+
     /// Sharpening after scaling: 0 off, 0.4 subtle, 1.0 strong.
     #[arg(long, default_value_t = 0.4)]
     pub sharpen: f32,
@@ -261,6 +281,11 @@ impl JobArgs {
             part_max: self.part_max,
             chapters: self.chapters,
             chapter_min: self.chapter_min,
+            clips: self.clips,
+            clip_count: self.clip_count,
+            clip_min: self.clip_min,
+            clip_max: self.clip_max,
+            clip_replay: self.clip_replay,
             sharpen: self.sharpen,
             clean_audio: !self.no_audio_clean,
             noise: self.noise.as_deref().map(|n| match n {
@@ -344,7 +369,7 @@ pub fn process(input: &Path, job: &JobArgs, output: Option<&Path>, existing: Exi
     for f in &report.failed {
         eprintln!("[{}] failed: {}", f.platform, f.error);
     }
-    if !report.outputs.is_empty() || report.captions_file.is_some() {
+    if !report.outputs.is_empty() || report.captions_file.is_some() || report.clip_output.is_some() {
         println!("\nDone:");
         for o in &report.outputs {
             for (i, f) in o.files.iter().enumerate() {
@@ -369,6 +394,15 @@ pub fn process(input: &Path, job: &JobArgs, output: Option<&Path>, existing: Exi
         }
         if let Some(ch) = &report.chapters {
             println!("\nYouTube chapters:\n{ch}");
+        }
+        if let Some(o) = &report.clip_output {
+            println!("\nClips ({}):", fmt_duration(o.elapsed.as_secs_f64()));
+            for (f, c) in o.files.iter().zip(&report.clips) {
+                println!("  {:>7}  {:>6.1} MB  {}  \"{}\"", fmt_duration(f.duration_s), f.bytes as f64 / 1_048_576.0, f.path.display(), c.title);
+                if !c.reason.is_empty() {
+                    println!("           {} (score {}/10)", c.reason, c.score);
+                }
+            }
         }
     }
     Ok(Outcome::Done { failed: report.failed.len() })

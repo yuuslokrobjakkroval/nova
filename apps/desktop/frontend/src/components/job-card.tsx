@@ -21,6 +21,8 @@ import {
   X,
   XCircle,
   FolderSync,
+  Sparkles,
+  Star,
 } from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -72,6 +74,7 @@ function summaryLine(j: JobView): string | null {
   if (s.parts > 1 && j.presets.some((p) => p !== "youtube")) bits.push(`${s.parts} parts`);
   if (s.chapters) bits.push(`${s.chapters} chapters`);
   if (s.captions) bits.push("captions");
+  if (s.clips) bits.push(`${s.clips} clip${s.clips === 1 ? "" : "s"}`);
   if (Math.abs(s.output_duration_s - s.duration_s) > 0.5) bits.push(`${duration(s.duration_s)} → ${duration(s.output_duration_s)} after cutting pauses`);
   bits.push(s.encoder);
   return bits.join(" · ");
@@ -305,8 +308,39 @@ export function JobCard({ j }: { j: JobView }) {
             </div>
           )}
 
+          {r?.clip_output && r.clip_output.files.length > 0 && (
+            <div className="rounded-lg border bg-muted/30">
+              <div className="flex items-center gap-1.5 border-b px-3 py-1.5 text-xs text-muted-foreground">
+                <Sparkles className="size-3.5" /> Clips: the best moments, ready to post as shorts
+              </div>
+              <div className="divide-y">
+                {r.clip_output.files.map((file, i) => {
+                  const c = r.clips?.[i];
+                  return (
+                    <div key={file.path} className="flex items-center gap-3 px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 truncate text-xs font-medium selectable" title={file.path}>
+                          {c?.source === "marked" && <Star className="size-3 shrink-0 fill-current text-amber-400" />}
+                          <span className="truncate">{c?.title || basename(file.path)}</span>
+                        </div>
+                        <div className="truncate text-[11px] tabular-nums text-muted-foreground" title={c?.reason || undefined}>
+                          {c ? `${duration(c.start)} to ${duration(c.end)} · ` : ""}
+                          {duration(file.duration_s)} · {size(file.bytes)}
+                          {c?.source === "ai" ? ` · ${c.score}/10${c.reason ? ` · ${c.reason}` : ""}` : c?.source === "marked" ? " · marked while recording" : ""}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 gap-0.5 opacity-80 transition-opacity group-hover/job:opacity-100">
+                        <FileActions jobId={j.id} path={file.path} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {r?.failed.map((x) => (
-            <Alert key={x.platform} variant="destructive">
+            <Alert key={`${x.platform}-${x.error.slice(0, 20)}`} variant="destructive">
               <XCircle />
               <AlertDescription className="selectable">
                 <b className="font-medium">{x.platform}</b>: {x.error}

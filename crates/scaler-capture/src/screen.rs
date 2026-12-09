@@ -10,7 +10,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -127,7 +127,10 @@ pub struct RecordOptions {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecEvent {
-    Recording { path: PathBuf, elapsed_s: f64, bytes: u64 },
+    /// `marks`: how many moments were marked with the clip hotkey so far.
+    Recording { path: PathBuf, elapsed_s: f64, bytes: u64, marks: usize },
+    /// The clip hotkey was pressed: the moment before `elapsed_s` becomes a clip in exports.
+    Marked { elapsed_s: f64, marks: usize },
     /// Stopping: ffmpeg finishes the file, system audio is mixed in.
     Finishing,
     Saved { path: PathBuf, cursor: Option<PathBuf>, duration_s: f64, warning: Option<String> },
@@ -139,6 +142,8 @@ pub enum RecEvent {
 /// A running recording. `stop` finishes it; dropping it does too.
 pub struct ScreenRecorder {
     stop: Arc<AtomicBool>,
+    /// Clip hotkey presses asked for; the recording thread logs them.
+    marks: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
     pub path: PathBuf,
 }
@@ -150,6 +155,7 @@ impl ScreenRecorder {
         let plan = Plan::new(&opts)?;
         let path = plan.final_path.clone();
         let stop = Arc::new(AtomicBool::new(false));
+        let marks = Arc::new(AtomicUsize::new(0));
 
         // System audio first, so it is already running when the first frame arrives.
         let system = if opts.system_audio {
@@ -171,14 +177,15 @@ impl ScreenRecorder {
         let stderr = keep_tail(child.stderr.take());
 
         let s = stop.clone();
+        let m = marks.clone();
         let thread = std::thread::Builder::new()
             .name("screen-recorder".into())
             .spawn(move || {
                 let job = Job { plan, child, stdin, progress, stderr, system, spawned };
-                job.run(&s, on_event)
+                job.run(&s, &m, on_event)
             })
             .map_err(|e| e.to_string())?;
-        Ok(ScreenRecorder { stop, thread: Some(thread), path })
+        Ok(ScreenRecorder { stop, marks, thread: Some(thread), path })
     }
 
     pub fn is_running(&self) -> bool {
@@ -188,6 +195,11 @@ impl ScreenRecorder {
     /// Finish the recording (returns once the file is saved).
     pub fn stop(mut self) {
         self.shutdown();
+    }
+
+    /// Mark the moment just recorded as worth a clip (the clip hotkey).
+    pub fn mark(&self) {
+        self.marks.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Ask the recording to finish without waiting for it.
@@ -344,7 +356,7 @@ struct Progress {
 }
 
 impl Job {
-    fn run(mut self, stop: &AtomicBool, mut on_event: impl FnMut(RecEvent)) {
+    fn run(mut self, stop: &AtomicBool, marks: &AtomicUsize, mut on_event: impl FnMut(RecEvent)) {
         let mut poller = Poller::new();
         let mut cursor = Recorder::start(self.plan.area, self.spawned);
         // Where the video's time 0 lies on our clock: the first progress report says
@@ -352,6 +364,7 @@ impl Job {
         let mut video_t0: Option<Instant> = None;
         let mut last = Progress::default();
         let mut last_emit = Instant::now() - Duration::from_secs(5);
+        let mut marks_seen = 0;
 
         let exited_by_itself = loop {
             if stop.load(Ordering::Relaxed) {
@@ -375,8 +388,15 @@ impl Job {
             if let Some(s) = poller.poll() {
                 cursor.sample(s, now);
             }
+            let asked = marks.load(Ordering::Relaxed);
+            if asked > marks_seen {
+                marks_seen = asked;
+                if cursor.mark(now) {
+                    on_event(RecEvent::Marked { elapsed_s: last.out_time_s, marks: cursor.marks() });
+                }
+            }
             if now.duration_since(last_emit) >= Duration::from_millis(500) {
-                on_event(RecEvent::Recording { path: self.plan.final_path.clone(), elapsed_s: last.out_time_s, bytes: last.bytes });
+                on_event(RecEvent::Recording { path: self.plan.final_path.clone(), elapsed_s: last.out_time_s, bytes: last.bytes, marks: cursor.marks() });
                 last_emit = now;
             }
             std::thread::sleep(TICK);
@@ -509,6 +529,7 @@ fn shifted(raw: &scaler_core::CursorLog, t0: Instant, spawned: Instant) -> scale
     log.moves = raw.moves.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
     log.clicks = raw.clicks.iter().filter_map(|&(t, x, y)| at(t).map(|t| (t, x, y))).collect();
     log.keys = raw.keys.iter().filter_map(|&t| at(t)).collect();
+    log.marks = raw.marks.iter().filter_map(|&t| at(t)).collect();
     // Shapes: the one showing when the video starts, then the changes.
     let before = raw.shapes.iter().rev().find(|&&(t, _)| at(t).is_none()).map(|&(_, s)| (0, s));
     log.shapes = before.into_iter().chain(raw.shapes.iter().filter_map(|&(t, s)| at(t).map(|t| (t, s)))).collect();

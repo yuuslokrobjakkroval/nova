@@ -1,10 +1,11 @@
-import { CheckCircle2, FolderOpen, LogOut, RefreshCw, Server, XCircle } from "@/components/icons";
+import { CheckCircle2, FolderOpen, KeyRound, LogOut, RefreshCw, Server, XCircle } from "@/components/icons";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTheme } from "@/lib/theme";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
@@ -119,6 +120,8 @@ export function SystemPage() {
             </CardContent>
           </Card>}
 
+          {isDesktop && <ClaudeKey />}
+
           {isDesktop && <StartAsBar />}
 
           <Card>
@@ -142,6 +145,82 @@ export function SystemPage() {
         </div>
       </ScrollArea>
     </div>
+  );
+}
+
+/** The Claude API key that lets auto clips pick the best moments (scaler-core clips.rs). */
+function ClaudeKey() {
+  const [status, setStatus] = useState<"env" | "saved" | "none" | null>(null);
+  const [draft, setDraft] = useState("");
+  const refresh = () => backend.clipKeyStatus().then(setStatus, () => setStatus(null));
+  useEffect(() => {
+    void refresh();
+  }, []);
+  const save = async (key: string | null) => {
+    try {
+      await backend.clipKeySet(key);
+      setDraft("");
+      await refresh();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Auto clips</CardTitle>
+        <CardDescription>
+          Claude picks the best moments of a recording from its transcript. Only the words are sent, to Anthropic's API, billed to your API key (a few cents
+          per recording).
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {status === "env" ? (
+          <div className="flex items-center gap-2 text-sm">
+            <CheckCircle2 className="size-4 text-success" /> Using the key in the ANTHROPIC_API_KEY environment variable.
+          </div>
+        ) : status === "saved" ? (
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+              <CheckCircle2 className="size-4 text-success" /> A Claude API key is saved on this PC.
+            </div>
+            <Button variant="outline" onClick={() => void save(null)}>
+              Remove
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (draft.trim()) void save(draft);
+            }}
+          >
+            <div className="relative min-w-0 flex-1">
+              <KeyRound className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                className="pl-8 font-mono text-xs"
+                placeholder="Claude API key (sk-ant-...)"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={!draft.trim()}>
+              Save
+            </Button>
+          </form>
+        )}
+        {status !== "env" && (
+          <p className="text-xs text-muted-foreground">
+            Create one at platform.claude.com under API keys. It is kept in the data folder as anthropic-key.txt. Without a key, only moments marked with the
+            clip hotkey become clips.
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

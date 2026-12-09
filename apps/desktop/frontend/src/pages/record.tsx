@@ -43,6 +43,7 @@ import { VoicePicker } from "@/components/pickers";
 import { backend } from "@/lib/backend";
 import { basename, duration, size } from "@/lib/format";
 import {
+  CLIP_HOTKEY_LABEL,
   HOTKEY_LABEL,
   blocker,
   cancelCountdown,
@@ -203,6 +204,7 @@ function RecordBar() {
   const phase = useRec((s) => s.phase);
   const elapsed = useRec((s) => s.elapsed);
   const bytes = useRec((s) => s.bytes);
+  const marks = useRec((s) => s.marks);
   const prefs = useRec((s) => s.prefs);
   const ready = useRec((s) => !!s.sources);
   const why = blocker(prefs);
@@ -219,6 +221,12 @@ function RecordBar() {
           <div className="text-xs text-muted-foreground">
             {phase === "finishing" ? "Saving the recording…" : phase === "starting" ? "Starting…" : `${size(bytes)} · ${HOTKEY_LABEL} stops it from anywhere`}
           </div>
+          {phase === "recording" && (
+            <div className="text-xs text-muted-foreground">
+              {marks > 0 ? `${marks} moment${marks === 1 ? "" : "s"} marked for clips · ` : ""}
+              {CLIP_HOTKEY_LABEL} clips the last moments
+            </div>
+          )}
         </div>
         <Button size="lg" variant="destructive" onClick={() => void stopRecording()} disabled={phase === "finishing"}>
           {phase === "finishing" ? <Loader2 className="animate-spin" /> : <Square className="fill-current" />}

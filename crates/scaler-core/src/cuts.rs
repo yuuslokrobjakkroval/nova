@@ -107,8 +107,14 @@ impl CutPlan {
         Self::from_keep(keep, self.source_duration)
     }
 
+    /// The whole source is kept, so no trimming is needed. One kept span that starts
+    /// late or ends early (a cut at either end, or a single clip) still needs a trim.
     pub fn is_trivial(&self) -> bool {
-        self.keep.len() <= 1
+        match self.keep.as_slice() {
+            [] => true,
+            [only] => only.start <= 1e-3 && only.end >= self.source_duration - 1e-3,
+            _ => false,
+        }
     }
 
     pub fn output_duration(&self) -> f64 {
@@ -276,6 +282,17 @@ mod tests {
 
     fn sp(start: f64, end: f64) -> Span {
         Span { start, end }
+    }
+
+    #[test]
+    fn one_span_that_is_not_the_whole_source_still_trims() {
+        assert!(CutPlan::none(10.0).is_trivial());
+        // Cutting the first seconds (or keeping one clip) leaves one span: it must be trimmed.
+        let head = CutPlan::none(10.0).without(&[sp(0.0, 3.0)]);
+        assert_eq!(head.keep, vec![sp(3.0, 10.0)]);
+        assert!(!head.is_trivial());
+        assert!(head.video_graph("[0:v]", "[x]").contains("trim=start=3.000:end=10.000"), "{}", head.video_graph("[0:v]", "[x]"));
+        assert!(!CutPlan::none(10.0).without(&[sp(8.0, 10.0)]).is_trivial());
     }
 
     #[test]

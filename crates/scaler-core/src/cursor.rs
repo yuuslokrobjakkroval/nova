@@ -39,6 +39,9 @@ pub struct CursorLog {
     /// `[ms, shape]` whenever the cursor's shape changes (`Shape` as a number).
     #[serde(default)]
     pub shapes: Vec<(u64, u8)>,
+    /// Times (ms) at which the clip hotkey was pressed: "the last few seconds deserve a clip".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<u64>,
 }
 
 /// The cursor's shape, as far as Scaler draws it.
@@ -86,6 +89,7 @@ impl CursorLog {
             keys: Vec::new(),
             drawn: false,
             shapes: Vec::new(),
+            marks: Vec::new(),
         }
     }
 

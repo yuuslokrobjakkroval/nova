@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::cancel;
+use crate::clips::{Clip, ClipSettings};
 use crate::cursor::CursorLog;
 use crate::cuts::CutSettings;
 use crate::error::{Error, Result};
-use crate::pipeline::{self, Event, Options, Output, part_path};
+use crate::pipeline::{self, Event, Options, Output, clip_path, part_path};
 use crate::preset::{Platform, Reframe};
 use crate::edit::Edit;
 use crate::style::Style;
@@ -58,6 +59,14 @@ pub struct JobSpec {
     pub part_max: f64,
     pub chapters: bool,
     pub chapter_min: f64,
+    /// Export the best moments as vertical clips (`<name>.tiktok.clipN.mp4`).
+    pub clips: bool,
+    /// At most this many clips picked by Claude (marked moments come on top).
+    pub clip_count: usize,
+    pub clip_min: f64,
+    pub clip_max: f64,
+    /// A moment marked with the clip hotkey: this many seconds before the press.
+    pub clip_replay: f64,
     pub sharpen: f32,
     pub clean_audio: bool,
     /// Noise suppression; `None`: standard when `clean_audio`, else off.
@@ -102,6 +111,11 @@ impl Default for JobSpec {
             part_max: 180.0,
             chapters: false,
             chapter_min: 60.0,
+            clips: false,
+            clip_count: ClipSettings::default().count,
+            clip_min: ClipSettings::default().min_s,
+            clip_max: ClipSettings::default().max_s,
+            clip_replay: ClipSettings::default().replay_s,
             sharpen: 0.4,
             clean_audio: true,
             noise: None,
@@ -167,6 +181,8 @@ impl JobSpec {
             part_max_s: self.part_max,
             chapters: self.chapters,
             chapter_min_s: self.chapter_min,
+            clips: self.clips,
+            clip: ClipSettings { count: self.clip_count, min_s: self.clip_min, max_s: self.clip_max, replay_s: self.clip_replay },
             style: self.style.clone(),
             edit: self.edit(input).unwrap_or_default(),
         }
@@ -232,6 +248,11 @@ pub struct Report {
     pub chapters_file: Option<PathBuf>,
     /// Ready to paste into the YouTube description.
     pub chapters: Option<String>,
+    /// The clips, with times in the full-length exports; `clip_output` has their files, in the same order.
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+    #[serde(default)]
+    pub clip_output: Option<Output>,
 }
 
 #[derive(Debug)]
@@ -246,30 +267,39 @@ pub enum Outcome {
 /// a cancel stops everything and removes the half-written file.
 pub fn run(input: &Path, spec: &JobSpec, output: Option<&Path>, existing: Existing, on_event: &mut dyn FnMut(Event)) -> Result<Outcome> {
     let all = spec.platforms();
-    if all.is_empty() {
-        return Err(Error::Invalid("choose at least one preset".into()));
+    if all.is_empty() && !spec.clips {
+        return Err(Error::Invalid("choose at least one preset, or clips".into()));
     }
     if output.is_some() && all.len() > 1 {
         return Err(Error::Invalid("an explicit output path works with one preset; use an output folder for several".into()));
     }
-    let opts = spec.options(input);
+    let mut opts = spec.options(input);
 
     // Decide every output path up front so minutes of work never end in a refusal to write.
     let mut jobs: Vec<(Platform, PathBuf)> = all
         .iter()
         .map(|&p| Ok((p, output.map_or_else(|| spec.output_path(input, p), |o| Ok(o.to_path_buf()))?)))
         .collect::<Result<_>>()?;
+    // Clips are vertical: `x.tiktok.clip1.mp4`, `x.tiktok.clip2.mp4`, ...
+    let clip_base = output.map_or_else(|| spec.output_path(input, Platform::TikTok), |o| Ok(o.to_path_buf()))?;
     if !spec.force {
         let exists = |(p, out): &(Platform, PathBuf)| spec.done_marker(out, *p).exists();
+        let clips_exist = spec.clips && clip_path(&clip_base, 1).exists();
         match existing {
             Existing::Refuse => {
                 if let Some((p, out)) = jobs.iter().find(|j| exists(j)) {
                     return Err(Error::Invalid(format!("{} already exists (overwrite it with force)", spec.done_marker(out, *p).display())));
                 }
+                if clips_exist {
+                    return Err(Error::Invalid(format!("{} already exists (overwrite it with force)", clip_path(&clip_base, 1).display())));
+                }
             }
             Existing::Skip => {
                 jobs.retain(|j| !exists(j));
-                if jobs.is_empty() {
+                if clips_exist {
+                    opts.clips = false;
+                }
+                if jobs.is_empty() && !opts.clips {
                     return Ok(Outcome::Skipped);
                 }
             }
@@ -288,8 +318,19 @@ pub fn run(input: &Path, spec: &JobSpec, output: Option<&Path>, existing: Existi
         Some(o) => o.with_extension(""),
         None => spec.out_dir(input).join(stem(input)?),
     };
-    let mut report = Report { input: input.to_path_buf(), summary, outputs: Vec::new(), failed: Vec::new(), captions_file: None, chapters_file: None, chapters: prep.chapters_text() };
-    if let Some(srt) = prep.srt() {
+    let mut report = Report {
+        input: input.to_path_buf(),
+        summary,
+        outputs: Vec::new(),
+        failed: Vec::new(),
+        captions_file: None,
+        chapters_file: None,
+        chapters: prep.chapters_text(),
+        clips: Vec::new(),
+        clip_output: None,
+    };
+    // With clips alone the transcript is only for picking them.
+    if opts.captions && let Some(srt) = prep.srt() {
         let path = base.with_extension("srt");
         std::fs::write(&path, srt)?;
         report.captions_file = Some(path);
@@ -316,6 +357,23 @@ pub fn run(input: &Path, spec: &JobSpec, output: Option<&Path>, existing: Existi
             }
         }
     }
+
+    if !prep.clips.is_empty() {
+        cancel::check()?;
+        remove_clips(&clip_base); // clips left by an earlier run with more clips
+        report.clips = prep.clips.clone();
+        let prep = prep.into_clips();
+        match pipeline::encode(&clip_base, Platform::TikTok, &opts, &prep, on_event) {
+            Ok(o) => report.clip_output = Some(o),
+            Err(e) => {
+                remove_clips(&clip_base);
+                if matches!(e, Error::Cancelled) {
+                    return Err(e);
+                }
+                report.failed.push(Failure { platform: Platform::TikTok, error: format!("clips: {e}") });
+            }
+        }
+    }
     Ok(Outcome::Done(report))
 }
 
@@ -324,6 +382,14 @@ fn remove_outputs(out: &Path) {
     let _ = std::fs::remove_file(out);
     let mut k = 1;
     while std::fs::remove_file(part_path(out, k)).is_ok() {
+        k += 1;
+    }
+}
+
+/// Remove the `.clipN` files of `out`.
+fn remove_clips(out: &Path) {
+    let mut k = 1;
+    while std::fs::remove_file(clip_path(out, k)).is_ok() {
         k += 1;
     }
 }
@@ -339,10 +405,11 @@ pub fn is_video(p: &Path) -> bool {
 /// Our own exports (`x.tiktok.mp4`, `x.discord.part2.mp4`) must never be re-processed.
 pub fn is_our_output(p: &Path) -> bool {
     let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { return false };
-    let stem = match stem.rsplit_once(".part") {
-        Some((head, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => head,
-        _ => stem,
+    let numbered = |label: &str| match stem.rsplit_once(label) {
+        Some((head, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => Some(head),
+        _ => None,
     };
+    let stem = numbered(".part").or_else(|| numbered(".clip")).unwrap_or(stem);
     [Platform::TikTok, Platform::YouTube, Platform::Discord].iter().any(|p| stem.ends_with(&format!(".{}", p.name())))
 }
 
@@ -385,10 +452,10 @@ mod tests {
 
     #[test]
     fn recognises_our_outputs() {
-        for p in ["a.tiktok.mp4", "a b.youtube.mp4", "x.discord.part12.mp4", "x.tiktok.part1.mp4"] {
+        for p in ["a.tiktok.mp4", "a b.youtube.mp4", "x.discord.part12.mp4", "x.tiktok.part1.mp4", "x.tiktok.clip3.mp4"] {
             assert!(is_our_output(Path::new(p)), "{p}");
         }
-        for p in ["2026-12-06 10-00-00.mkv", "my.part1.mp4", "tiktok.mp4", "a.tiktok.partx.mp4"] {
+        for p in ["2026-12-06 10-00-00.mkv", "my.part1.mp4", "my.clip2.mkv", "tiktok.mp4", "a.tiktok.partx.mp4"] {
             assert!(!is_our_output(Path::new(p)), "{p}");
         }
     }

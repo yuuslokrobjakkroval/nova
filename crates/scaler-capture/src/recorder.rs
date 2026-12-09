@@ -91,6 +91,21 @@ impl Recorder {
     }
 
     /// `drawn`: the video has no cursor in its picture (exports draw it from this log).
+    /// The clip hotkey was pressed: the moment just before deserves a clip.
+    /// Returns whether it was kept (presses while paused are not).
+    pub fn mark(&mut self, now: Instant) -> bool {
+        if self.is_paused() {
+            return false;
+        }
+        let t = self.t_ms(now);
+        self.log.marks.push(t);
+        true
+    }
+
+    pub fn marks(&self) -> usize {
+        self.log.marks.len()
+    }
+
     pub fn finish(mut self, recording: Option<String>, drawn: bool) -> CursorLog {
         self.log.recording = recording;
         self.log.drawn = drawn;
@@ -126,6 +141,20 @@ mod tests {
         // Shape changes only, on the same clock.
         assert_eq!(log.shapes, vec![(0, 0), (100, 2), (1500, 1)]);
         assert!(log.drawn);
+    }
+
+    #[test]
+    fn clip_marks_use_the_recording_clock() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut r = Recorder::start(Rect { left: 0, top: 0, width: 1920, height: 1080 }, t0);
+        assert!(r.mark(at(500)));
+        r.pause(at(1000));
+        assert!(!r.mark(at(1500)), "a press while paused marks nothing");
+        r.resume(at(3000));
+        assert!(r.mark(at(4000)));
+        assert_eq!(r.marks(), 2);
+        assert_eq!(r.finish(None, false).marks, vec![500, 2000]);
     }
 
     #[test]

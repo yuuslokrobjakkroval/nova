@@ -1,4 +1,5 @@
-import { Check, ChevronDown, FolderOpen, RotateCcw, Scissors, Subtitles, ListOrdered, SplitSquareVertical, Info } from "@/components/icons";
+import { Check, ChevronDown, FolderOpen, RotateCcw, Scissors, Subtitles, ListOrdered, SplitSquareVertical, Info, Sparkles } from "@/components/icons";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -267,6 +268,10 @@ export function SettingsBody() {
 
         <Separator />
 
+        <ClipsSection whisper={whisper} />
+
+        <Separator />
+
         <Section title="Look">
           <ZoomLookPicker />
           <LookSection />
@@ -483,6 +488,110 @@ export function SettingsSheet() {
   );
 }
 
+/** Auto clips: Claude picks the best moments from the transcript; the clip hotkey marks more. */
+function ClipsSection({ whisper }: { whisper: boolean }) {
+  const s = useStore((x) => x.settings);
+  const set = useStore((x) => x.setSettings);
+  const [key, setKey] = useState<"env" | "saved" | "none" | null>(null);
+  useEffect(() => {
+    if (isDesktop) backend.clipKeyStatus().then(setKey, () => setKey(null));
+  }, []);
+  const on = s.clips && whisper;
+  return (
+    <Section title="Clips" badge="new">
+      <SettingRow
+        htmlFor="opt-clips"
+        disabled={!whisper}
+        title={
+          <span className="flex items-center gap-1.5">
+            <Sparkles className="size-3.5 text-muted-foreground" /> Auto clips
+          </span>
+        }
+        hint={
+          whisper
+            ? "The best moments as vertical clips of their own, titled at the top. Claude picks them from what you say (only the words are sent); moments you mark while recording are always clipped."
+            : "Unavailable: clips are picked from the transcript, and whisper.cpp or its model is missing (see System)."
+        }
+      >
+        <Switch id="opt-clips" checked={on} disabled={!whisper} onCheckedChange={(v) => set({ clips: v })} />
+      </SettingRow>
+      {on && (
+        <SubControl>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <Label className="text-xs text-muted-foreground">Clips Claude picks</Label>
+              <Select value={String(s.clip_count)} onValueChange={(v) => set({ clip_count: Number(v) })}>
+                <SelectTrigger size="sm" className="w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    [0, "None, marked only"],
+                    [1, "Up to 1"],
+                    [3, "Up to 3"],
+                    [5, "Up to 5"],
+                    [8, "Up to 8"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={String(v)}>
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <Label className="text-xs text-muted-foreground">Length</Label>
+              <Select value={s.clip_len} onValueChange={(v) => set({ clip_len: v })}>
+                <SelectTrigger size="sm" className="w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    ["15-30", "15 to 30 s"],
+                    ["20-60", "20 to 60 s"],
+                    ["30-90", "30 to 90 s"],
+                    ["60-180", "1 to 3 min"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={v}>
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <Label className="text-xs text-muted-foreground">Clip hotkey keeps</Label>
+              <Select value={String(s.clip_replay)} onValueChange={(v) => set({ clip_replay: Number(v) })}>
+                <SelectTrigger size="sm" className="w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    [15, "Last 15 s"],
+                    [30, "Last 30 s"],
+                    [60, "Last 60 s"],
+                    [90, "Last 90 s"],
+                  ].map(([v, l]) => (
+                    <SelectItem key={v} value={String(v)}>
+                      {l}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {s.clip_count > 0 && key === "none" && (
+              <p className="text-xs text-destructive">Add a Claude API key under System so Claude can pick clips. Until then only marked moments are clipped.</p>
+            )}
+            {s.clip_count > 0 && !isDesktop && (
+              <p className="text-xs text-muted-foreground">Claude picks clips when the server has ANTHROPIC_API_KEY set.</p>
+            )}
+          </div>
+        </SubControl>
+      )}
+    </Section>
+  );
+}
+
 /** One line describing the current settings, for the button that opens the drawer. */
 export function useSettingsBrief(): string {
   const s = useStore((x) => x.settings);
@@ -491,5 +600,6 @@ export function useSettingsBrief(): string {
   if (s.captions && whisper) bits.push("captions");
   if (s.cut_silence) bits.push("cut pauses");
   if (s.split) bits.push("parts");
+  if (s.clips && whisper) bits.push("clips");
   return bits.join(", ");
 }

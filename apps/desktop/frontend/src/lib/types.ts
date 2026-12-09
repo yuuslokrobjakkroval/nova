@@ -27,6 +27,7 @@ export interface Summary {
   parts: number;
   chapters: number;
   captions: boolean;
+  clips?: number;
 }
 
 export interface OutputFile {
@@ -51,6 +52,19 @@ export interface Report {
   captions_file: string | null;
   chapters_file: string | null;
   chapters: string | null;
+  /** Times are in the full-length exports; `clip_output` has their files in the same order. */
+  clips?: Clip[];
+  clip_output?: Output | null;
+}
+
+/** scaler-core clips.rs */
+export interface Clip {
+  start: number;
+  end: number;
+  title: string;
+  score: number;
+  reason: string;
+  source: "ai" | "marked";
 }
 
 export interface Note {
@@ -92,6 +106,11 @@ export interface JobSpec {
   part_max: number;
   chapters: boolean;
   chapter_min: number;
+  clips?: boolean;
+  clip_count?: number;
+  clip_min?: number;
+  clip_max?: number;
+  clip_replay?: number;
   sharpen: number;
   clean_audio: boolean;
   noise?: "off" | "standard" | "ai";

@@ -155,7 +155,7 @@ pub fn chapters(duration: f64, cands: &[Boundary], lines: Option<&[Line]>, min_g
 }
 
 /// The first few words spoken from `t`, up to the end of that sentence.
-fn title_at(lines: &[Line], t: f64) -> Option<String> {
+pub(crate) fn title_at(lines: &[Line], t: f64) -> Option<String> {
     let w = words(lines);
     let mut first = w.iter().position(|w| w.start >= t - 0.1)?;
     // Whisper may start the sentence's first word before the pause the boundary sits in:

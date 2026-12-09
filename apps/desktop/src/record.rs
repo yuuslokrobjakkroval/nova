@@ -14,6 +14,9 @@ use crate::{Res, lock};
 /// The hotkey that starts and stops recording from anywhere.
 pub const HOTKEY: &str = "CommandOrControl+Shift+F9";
 
+/// The hotkey that marks the last moments of a recording as worth a clip.
+pub const CLIP_HOTKEY: &str = "CommandOrControl+Shift+F10";
+
 #[derive(Default)]
 pub struct Rec {
     recorder: Mutex<Option<ScreenRecorder>>,
@@ -125,6 +128,22 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
     Ok(path)
 }
 
+/// Mark the moment just recorded as worth a clip. False when nothing is recording.
+#[tauri::command]
+pub fn rec_mark(rec: State<'_, Rec>) -> bool {
+    mark(&rec)
+}
+
+pub fn mark(rec: &Rec) -> bool {
+    match lock(&rec.recorder).as_ref() {
+        Some(r) if r.is_running() => {
+            r.mark(); // the "rec" event (kind "marked") confirms it
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Finish the recording. Returns at once; the "rec" event reports the saved file.
 #[tauri::command]
 pub fn rec_stop(rec: State<'_, Rec>) {
@@ -197,7 +216,7 @@ fn open_hud(handle: &AppHandle, monitor: Option<usize>) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     let scale = w.scale_factor().unwrap_or(1.0);
-    let (bw, bh) = ((300.0 * scale) as u32, (56.0 * scale) as u32);
+    let (bw, bh) = ((360.0 * scale) as u32, (56.0 * scale) as u32);
     w.set_size(PhysicalSize::new(bw, bh))?;
     if let Some(m) = m {
         let x = m.rect.left + (m.rect.width as i32 - bw as i32) / 2;

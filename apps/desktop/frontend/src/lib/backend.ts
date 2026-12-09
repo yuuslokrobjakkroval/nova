@@ -9,6 +9,9 @@ import type { Check, JobSpec, JobView, Monitor, TrackerEvent, WatchStatus } from
 export const backend = {
   doctor: () => invoke<Check[]>("doctor"),
   dataDir: () => invoke<string>("data_dir"),
+  /** Whether auto clips can ask Claude: the key comes from ANTHROPIC_API_KEY, was saved here, or is missing. */
+  clipKeyStatus: () => invoke<"env" | "saved" | "none">("clip_key_status"),
+  clipKeySet: (key: string | null) => invoke<void>("clip_key_set", { key }),
 
   addFiles: (paths: string[], spec: JobSpec) => invoke<{ added: JobView[]; ignored: string[] }>("add_files", { paths, spec }),
   listJobs: () => invoke<JobView[]>("list_jobs"),
