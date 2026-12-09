@@ -99,8 +99,8 @@ The text lives in `src/content.tsx`, the sections in `src/App.tsx`, the animated
 `src/components/Demo.tsx` + `demo.css`. The download buttons ask the GitHub API for the latest release and link its `*_x64-setup.exe` directly, so
 a new release shows up on the page with no edit (without JavaScript they link to the releases page).
 It deploys as a Docker image (`apps/site/Dockerfile`: Node builds it, nginx serves it on port 80), for
-example with Dokploy: Build Type Dockerfile, Dockerfile Path `apps/site/Dockerfile`, Docker Context Path
-`apps/site`, Watch Paths `apps/site/**`, domain on container port 80.
+example with Dokploy: Build Path `/`, Build Type Dockerfile, Docker File `apps/site/Dockerfile`, Docker Context
+Path `.` (the repo root), Watch Paths `apps/site/**`, domain on container port 80.
 
 ## Web server
 

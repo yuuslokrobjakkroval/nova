@@ -101,8 +101,10 @@ one. Things that are true today and easy to get wrong:
 Deployed with **Dokploy** as a Docker image:
 
 - `Dockerfile`: stage 1 (`node:22-alpine`) runs `npm ci` and `npm run build`; stage 2 (`nginx:1.27-alpine`) serves
-  `dist/` on port 80 with a `/healthz` healthcheck. The build context is this folder (`.dockerignore` keeps
-  `node_modules`, `dist` and `.claude` out).
+  `dist/` on port 80 with a `/healthz` healthcheck. The build context is the **repo root**, so its paths start
+  with `apps/site/`; `Dockerfile.dockerignore` (BuildKit reads it in place of a root `.dockerignore`) sends only
+  `apps/site` minus `node_modules`, `dist` and `.claude`. Local build, from the repo root:
+  `docker build -f apps/site/Dockerfile .`
 - `nginx.conf`: gzip; `assets/*` cached for a year (Vite hashes their names), everything else `no-cache` so a deploy
   shows at once; security headers including a Content-Security-Policy. Its `style-src` allows one hash: the fixed `<style>` React Aria injects for pressable
   elements; after a HeroUI/react-aria update, check the browser console for a CSP error naming a new hash.
@@ -110,8 +112,8 @@ Deployed with **Dokploy** as a Docker image:
   another origin (analytics, a video host, an API), add that origin to the CSP** in both places it appears, or the
   browser blocks it. nginx's `add_header` in a `location` replaces the server-level headers, which is why they are
   repeated there.
-- Dokploy application settings: Build Type `Dockerfile`, Dockerfile Path `apps/site/Dockerfile`, Docker Context
-  Path `apps/site`, Watch Paths `apps/site/**` (so app-only commits don't redeploy the site), domain on container
+- Dokploy application settings: Build Path `/`, Build Type `Dockerfile`, Docker File `apps/site/Dockerfile`,
+  Docker Context Path `.`, Trigger Type On Push, Watch Paths `apps/site/**` (so app-only commits don't redeploy the site), domain on container
   port 80 with HTTPS (Traefik terminates TLS; nginx only speaks HTTP).
 
 `dist/` is git-ignored.

@@ -1,0 +1,11 @@
+# Used by BuildKit for apps/site/Dockerfile in place of a .dockerignore at the
+# context root. The context is the repo root: send only apps/site, minus build output.
+*
+!apps/site
+apps/site/node_modules
+apps/site/dist
+apps/site/.claude
+apps/site/CLAUDE.md
+apps/site/Dockerfile
+apps/site/Dockerfile.dockerignore
+apps/site/*.log
