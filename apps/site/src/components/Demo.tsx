@@ -1,4 +1,4 @@
-import { Chip } from 'src/components/ui'
+import { PlatformChip } from 'src/components/ui'
 import './demo.css'
 
 /** A mock code editor, drawn with bars. Rendered three times: the 16:9 recording, and the blurred
@@ -151,7 +151,7 @@ export function Demo() {
           </div>
         </div>
         <figcaption>
-          <Chip platform="tiktok" />
+          <PlatformChip platform="tiktok" />
           1080×1920 · auto-zoom
         </figcaption>
       </figure>

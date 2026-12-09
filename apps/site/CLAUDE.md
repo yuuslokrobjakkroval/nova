@@ -8,8 +8,15 @@ The download page for **Castwell**, the Windows desktop app in this repo (`apps/
 uses the old name `scaler`). One static page: hero with an animated demo, platform outputs, features, how it
 works, requirements, FAQ, final call to action. No routing, no backend, no accounts.
 
-Stack: Vite + React 19 + TypeScript + Tailwind CSS 4 (via `@tailwindcss/vite`), the same as the desktop UI in
-`apps/desktop/frontend`. Fonts are Geist and Geist Mono from `@fontsource-variable/*` (no Google Fonts request).
+Stack: Vite + React 19 + TypeScript + Tailwind CSS 4 (via `@tailwindcss/vite`) + **HeroUI v3** (`@heroui/react`,
+`@heroui/styles`; built on React Aria, no Provider needed). Fonts are Geist and Geist Mono from
+`@fontsource-variable/*` (no Google Fonts request).
+
+HeroUI: use its components for UI parts (`Button`, `Card`, `Chip`, `Accordion`, `Link`, …) with the compound API
+(`<Card.Title>`, `<Accordion.Item>`). Check the installed types under `node_modules/@heroui/react/dist/components/`
+rather than guessing props. `Navbar` and `Snippet`/`CodeBlock` are HeroUI **Pro** (paid): the header and the copy
+button are our own markup. Anything that must be a real link (the download buttons) is an `<a>` styled with
+`buttonVariants(...)`, not a `<Button>`, so it downloads and works without JavaScript.
 
 ## Commands
 
@@ -32,7 +39,8 @@ line width.
 - `src/App.tsx`: the page, one function per section (`Nav`, `Hero`, `Outputs`, `Features`, `HowItWorks`,
   `Requirements`, `Faq`, `FinalCta`, `Footer`).
 - `src/content.tsx`: all the copy for features, outputs, steps and FAQ. Edit text here, not in `App.tsx`.
-- `src/components/ui.tsx`: `ButtonLink`, `DownloadButton`, `Chip` (platform label), `CopyButton`, `SectionTitle`.
+- `src/components/ui.tsx`: `ButtonLink` (anchor styled with HeroUI `buttonVariants`), `DownloadButton`,
+  `PlatformChip` (HeroUI `Chip`), `CopyButton` (HeroUI `Button`), `SectionTitle`.
 - `src/components/icons.tsx`: the line icons (24×24, stroke 1.8, round joins) and the Windows/GitHub logos.
 - `src/components/Demo.tsx` + `demo.css`: the hero animation. A mock editor (`Screen`) is rendered three times:
   the 16:9 recording, and inside the phone a blurred background copy and a zooming "camera" copy. All three
@@ -54,22 +62,26 @@ reference public files through `import.meta.env.BASE_URL`, never with a leading 
 
 ## Styling rules
 
-Theme tokens are in `src/index.css` under `@theme`, with shadcn-style names: `background`, `foreground`, `card`,
-`muted` (alternate section background), `muted-foreground`, `primary` (teal), `primary-hover`,
-`primary-foreground`, `border`, and the platform colours `tiktok`, `youtube`, `discord`. Use the token classes
-(`text-primary`, `bg-card`, `border-border`), not hex values, outside `demo.css`. The brand gradient (logo teal to
-indigo) is the `text-grad` / `bg-grad` utilities.
+Colours are HeroUI theme variables, set to Castwell's palette in `src/index.css` (`:root`, unlayered so they beat
+HeroUI's layered defaults; `index.html` sets `class="dark" data-theme="dark"`). Use HeroUI's class names:
+`bg-background`, `bg-background-secondary` (alternate sections), `text-foreground`, `bg-surface` (cards),
+`text-muted` (secondary text: in HeroUI `muted` is a text colour), `text-accent` / `bg-accent` (brand teal),
+`text-accent-foreground`, `border-border`. Platform colours `tiktok`, `youtube`, `discord` are in `@theme`. No hex
+values outside `index.css` and `demo.css`. The brand gradient (logo teal to indigo) is the `text-grad` / `bg-grad`
+utilities. To change a colour, change the variable in `index.css`, not the components.
 
 1. **Icons have no border and no background.** No tinted tile, circle or `bg-*` box behind an icon, and no
-   `border`, `ring`, `outline` or inset shadow around one. An icon is just the icon in `text-primary` (or
-   `text-muted-foreground` for secondary ones).
+   `border`, `ring`, `outline` or inset shadow around one. An icon is just the icon in `text-accent` (or
+   `text-muted` for secondary ones).
 2. **Icons scale with the screen.** Decorative icons use responsive sizes (feature icons
    `[&_svg]:size-6 sm:[&_svg]:size-8`). Icons inside buttons keep their fixed size (`size-[18px]`). The logo image
    is sized to the text beside it (28 px in the nav, 20 px in the footer).
-3. **Borders use `border-border`.** Every card, divider, button outline and frame uses `border-border` (or
+3. **Borders use `border-border`.** HeroUI cards are borderless with a shadow by default; ours are flat
+   (`--surface-shadow: none`) and get `border border-border`. Every card, divider, button outline and frame uses `border-border` (or
    `var(--color-border)` in `demo.css`) at rest: no opacity variants, no coloured borders. A hover or focus state may
    change the border colour (`hover:border-foreground/20`).
-4. **Badges have no border.** Platform chips are a tinted background with coloured text (`Chip`).
+4. **Badges have no border.** Platform chips are a HeroUI `Chip` with a tinted background and coloured text
+   (`PlatformChip`).
 5. Keep the page dark-only; it matches the app's dark theme.
 
 ## Copy
@@ -92,7 +104,9 @@ Deployed with **Dokploy** as a Docker image:
   `dist/` on port 80 with a `/healthz` healthcheck. The build context is this folder (`.dockerignore` keeps
   `node_modules`, `dist` and `.claude` out).
 - `nginx.conf`: gzip; `assets/*` cached for a year (Vite hashes their names), everything else `no-cache` so a deploy
-  shows at once; security headers including a Content-Security-Policy. **If the page starts loading anything from
+  shows at once; security headers including a Content-Security-Policy. Its `style-src` allows one hash: the fixed `<style>` React Aria injects for pressable
+  elements; after a HeroUI/react-aria update, check the browser console for a CSP error naming a new hash.
+  **If the page starts loading anything from
   another origin (analytics, a video host, an API), add that origin to the CSP** in both places it appears, or the
   browser blocks it. nginx's `add_header` in a `location` replaces the server-level headers, which is why they are
   repeated there.

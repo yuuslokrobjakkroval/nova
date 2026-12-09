@@ -1,17 +1,19 @@
+import { Button, buttonVariants, Chip } from '@heroui/react'
 import { useState, type ReactNode } from 'react'
 import { RELEASES_URL, type Release } from 'src/lib/release'
 import { cn } from 'src/lib/utils'
 
-const base =
-  'inline-flex items-center justify-center gap-2.5 whitespace-nowrap rounded-[10px] font-semibold no-underline transition active:translate-y-px'
-const sizes = { sm: 'px-3.5 py-[7px] text-sm', lg: 'px-6 py-3.5 text-base' }
-const variants = {
-  primary:
-    'bg-primary text-primary-foreground shadow-[0_6px_24px_-8px_rgb(60_200_180/0.55)] hover:bg-primary-hover hover:shadow-[0_10px_30px_-8px_rgb(60_200_180/0.7)]',
-  ghost:
-    'border border-border bg-white/[0.02] text-foreground hover:border-foreground/20 hover:bg-white/[0.06]',
-}
+type Size = 'sm' | 'lg'
 
+/** The teal glow under the primary buttons. */
+const glow =
+  'shadow-[0_6px_24px_-8px_rgb(60_200_180/0.55)] hover:shadow-[0_10px_30px_-8px_rgb(60_200_180/0.7)]'
+
+/**
+ * A link that looks like a HeroUI Button. The download buttons must be real <a> elements (so the
+ * browser downloads the installer and the link works without JavaScript), so this styles an anchor
+ * with HeroUI's `buttonVariants` rather than rendering a <Button>.
+ */
 export function ButtonLink({
   href,
   size = 'lg',
@@ -21,8 +23,8 @@ export function ButtonLink({
   children,
 }: {
   href: string
-  size?: keyof typeof sizes
-  variant?: keyof typeof variants
+  size?: Size
+  variant?: 'primary' | 'outline'
   external?: boolean
   download?: boolean
   children: ReactNode
@@ -30,7 +32,12 @@ export function ButtonLink({
   return (
     <a
       href={href}
-      className={cn(base, sizes[size], variants[variant])}
+      className={cn(
+        buttonVariants({ size, variant }),
+        'gap-2.5 font-semibold no-underline',
+        size === 'lg' && 'px-6',
+        variant === 'primary' && glow,
+      )}
       {...(external ? { target: '_blank', rel: 'noopener' } : {})}
       {...(download ? { download: '' } : {})}
     >
@@ -46,7 +53,7 @@ export function DownloadButton({
   children,
 }: {
   release: Release | null
-  size?: keyof typeof sizes
+  size?: Size
   children: ReactNode
 }) {
   return (
@@ -56,28 +63,31 @@ export function DownloadButton({
   )
 }
 
-export function Chip({ platform }: { platform: 'tiktok' | 'youtube' | 'discord' }) {
-  const look = {
-    tiktok: 'text-tiktok bg-tiktok/10',
-    youtube: 'text-youtube bg-youtube/10',
-    discord: 'text-discord bg-discord/10',
-  }[platform]
-  const label = { tiktok: 'TikTok', youtube: 'YouTube', discord: 'Discord' }[platform]
+const platforms = {
+  tiktok: { label: 'TikTok', look: 'bg-tiktok/10 text-tiktok' },
+  youtube: { label: 'YouTube', look: 'bg-youtube/10 text-youtube' },
+  discord: { label: 'Discord', look: 'bg-discord/10 text-discord' },
+}
+
+/** A platform label: HeroUI Chip, tinted in the platform's colour, no border. */
+export function PlatformChip({ platform }: { platform: keyof typeof platforms }) {
+  const p = platforms[platform]
   return (
-    <span className={cn('inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold', look)}>
-      {label}
-    </span>
+    <Chip size="sm" variant="soft" className={cn('font-semibold', p.look)}>
+      {p.label}
+    </Chip>
   )
 }
 
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <button
-      type="button"
+    <Button
+      size="sm"
+      variant="outline"
       aria-label="Copy the command"
-      className="ml-2 cursor-pointer rounded-[7px] border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-      onClick={async () => {
+      className="ml-2 align-middle"
+      onPress={async () => {
         try {
           await navigator.clipboard.writeText(text)
           setCopied(true)
@@ -88,18 +98,16 @@ export function CopyButton({ text }: { text: string }) {
       }}
     >
       {copied ? 'Copied' : 'Copy'}
-    </button>
+    </Button>
   )
 }
 
 export function SectionTitle({ title, sub }: { title: string; sub?: string }) {
   return (
     <>
-      <h2 className="text-center text-[clamp(30px,4vw,42px)] font-bold leading-tight">{title}</h2>
+      <h2 className="text-center text-[clamp(30px,4vw,42px)] leading-tight font-bold">{title}</h2>
       {sub && (
-        <p className="mx-auto mt-3.5 max-w-[620px] text-center text-[17px] text-muted-foreground">
-          {sub}
-        </p>
+        <p className="mx-auto mt-3.5 max-w-[620px] text-center text-[17px] text-muted">{sub}</p>
       )}
     </>
   )

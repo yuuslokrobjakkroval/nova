@@ -1,14 +1,22 @@
+import { Accordion, Card, Link } from '@heroui/react'
 import { useMemo, type ReactNode } from 'react'
 import { Demo } from 'src/components/Demo'
 import { GitHubLogo, WindowsLogo } from 'src/components/icons'
-import { ButtonLink, Chip, CopyButton, DownloadButton, SectionTitle } from 'src/components/ui'
+import {
+  ButtonLink,
+  CopyButton,
+  DownloadButton,
+  PlatformChip,
+  SectionTitle,
+} from 'src/components/ui'
 import { faq, features, outputs, steps } from 'src/content'
 import { isWindows, RELEASES_URL, REPO_URL, useLatestRelease, type Release } from 'src/lib/release'
 import { cn } from 'src/lib/utils'
 
 const logo = `${import.meta.env.BASE_URL}logo.png`
 const wrap = 'mx-auto w-[min(1120px,100%-40px)]'
-const card = 'rounded-[14px] border border-border bg-card'
+/** HeroUI cards are borderless by default; ours carry the page's one border colour. */
+const card = 'rounded-[14px] border border-border'
 
 export default function App() {
   const release = useLatestRelease()
@@ -29,6 +37,7 @@ export default function App() {
   )
 }
 
+// HeroUI's Navbar is a Pro (paid) component, so the header is plain markup with HeroUI links.
 function Nav({ release }: { release: Release | null }) {
   return (
     <header className="sticky top-0 z-10 border-b border-border bg-background/70 backdrop-blur-md backdrop-saturate-150">
@@ -47,13 +56,13 @@ function Nav({ release }: { release: Release | null }) {
             ['requirements', 'Requirements'],
             ['faq', 'FAQ'],
           ].map(([id, label]) => (
-            <a
+            <Link
               key={id}
               href={`#${id}`}
-              className="text-muted-foreground no-underline hover:text-foreground"
+              className="text-muted no-underline hover:text-foreground"
             >
               {label}
-            </a>
+            </Link>
           ))}
         </nav>
         <div className="ml-auto md:ml-0">
@@ -76,7 +85,7 @@ function Hero({ release }: { release: Release | null }) {
           <br />
           <span className="text-grad">ready for every feed.</span>
         </h1>
-        <p className="mx-auto mt-5 max-w-[620px] text-[clamp(17px,2vw,19px)] text-muted-foreground">
+        <p className="mx-auto mt-5 max-w-[620px] text-[clamp(17px,2vw,19px)] text-muted">
           Record a tutorial once. Castwell zooms in where you click, cleans up your voice, adds
           captions, and exports sharp videos for TikTok, YouTube and Discord on your own PC.
         </p>
@@ -84,17 +93,17 @@ function Hero({ release }: { release: Release | null }) {
           <DownloadButton release={release}>
             <WindowsLogo /> Download for Windows
           </DownloadButton>
-          <ButtonLink href={REPO_URL} variant="ghost" external>
+          <ButtonLink href={REPO_URL} variant="outline" external>
             <GitHubLogo /> View on GitHub
           </ButtonLink>
         </div>
-        <p className="mt-3.5 text-[13px] text-muted-foreground">
+        <p className="mt-3.5 text-[13px] text-muted">
           Free · Windows 10 and 11 · 64-bit
           {release &&
             ` · Version ${release.version} · ${release.sizeMb} MB · Released ${release.date}`}
         </p>
         {notWindows && (
-          <p className="mt-2 text-[13px] text-amber-300">
+          <p className="mt-2 text-[13px] text-warning">
             Castwell runs on Windows. Open this page on your PC to install it.
           </p>
         )}
@@ -109,13 +118,13 @@ function Outputs() {
     <section className="pt-2 pb-10">
       <div className={cn(wrap, 'grid gap-4 md:grid-cols-3')}>
         {outputs.map((o) => (
-          <div key={o.platform} className={cn(card, 'bg-muted p-[22px]')}>
-            <Chip platform={o.platform} />
-            <p className="mt-3 text-[15px] text-muted-foreground">
+          <Card key={o.platform} variant="secondary" className={cn(card, 'items-start p-[22px]')}>
+            <PlatformChip platform={o.platform} />
+            <Card.Description className="text-[15px] leading-6">
               <b className="font-semibold text-foreground">{o.lead}</b>
               {o.text}
-            </p>
-          </div>
+            </Card.Description>
+          </Card>
         ))}
       </div>
     </section>
@@ -132,17 +141,20 @@ function Features() {
         />
         <div className="mt-[52px] grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => (
-            <article
+            <Card
               key={f.title}
+              render={(props) => <article {...props} />}
               className={cn(
                 card,
-                'p-[26px] transition duration-200 hover:-translate-y-0.5 hover:border-foreground/20',
+                'gap-2 p-[26px] transition duration-200 hover:-translate-y-0.5 hover:border-foreground/20',
               )}
             >
-              <div className="text-primary [&_svg]:size-6 sm:[&_svg]:size-8">{f.icon}</div>
-              <h3 className="mt-[18px] mb-2 text-lg font-semibold">{f.title}</h3>
-              <p className="text-[15px] text-muted-foreground">{f.text}</p>
-            </article>
+              <div className="mb-2.5 text-accent [&_svg]:size-6 sm:[&_svg]:size-8">{f.icon}</div>
+              <Card.Header>
+                <Card.Title className="text-lg leading-7 font-semibold">{f.title}</Card.Title>
+                <Card.Description className="text-[15px] leading-6">{f.text}</Card.Description>
+              </Card.Header>
+            </Card>
           ))}
         </div>
       </div>
@@ -152,17 +164,21 @@ function Features() {
 
 function HowItWorks() {
   return (
-    <section id="how" className="border-y border-border bg-muted py-[72px] sm:py-24">
+    <section id="how" className="border-y border-border bg-background-secondary py-[72px] sm:py-24">
       <div className={wrap}>
         <SectionTitle title="Three steps, one recording" />
         <ol className="mt-[52px] grid list-none gap-4 p-0 md:grid-cols-3">
           {steps.map((s, i) => (
-            <li key={s.title} className={cn(card, 'p-7')}>
-              <span className="bg-grad grid size-[34px] place-items-center rounded-full text-[15px] font-bold text-white">
-                {i + 1}
-              </span>
-              <h3 className="mt-[18px] mb-2 text-xl font-semibold">{s.title}</h3>
-              <p className="text-[15px] text-muted-foreground">{s.text}</p>
+            <li key={s.title}>
+              <Card className={cn(card, 'h-full gap-2 p-7')}>
+                <span className="bg-grad mb-2.5 grid size-[34px] place-items-center rounded-full text-[15px] font-bold text-white">
+                  {i + 1}
+                </span>
+                <Card.Header>
+                  <Card.Title className="text-xl leading-7 font-semibold">{s.title}</Card.Title>
+                  <Card.Description className="text-[15px] leading-6">{s.text}</Card.Description>
+                </Card.Header>
+              </Card>
             </li>
           ))}
         </ol>
@@ -192,23 +208,25 @@ function Requirements() {
     <section id="requirements" className="py-[72px] sm:py-24">
       <div className={cn(wrap, 'grid items-start gap-8 lg:grid-cols-[1fr_1.2fr] lg:gap-14')}>
         <div>
-          <h2 className="text-[clamp(30px,4vw,42px)] font-bold leading-tight">What you need</h2>
-          <p className="mt-3.5 max-w-[620px] text-[17px] text-muted-foreground">
+          <h2 className="text-[clamp(30px,4vw,42px)] leading-tight font-bold">What you need</h2>
+          <p className="mt-3.5 max-w-[620px] text-[17px] text-muted">
             Castwell installs in a few seconds and updates itself when a new version is out. Your
             recordings and settings are kept.
           </p>
         </div>
-        <dl className={cn(card, 'm-0 divide-y divide-border')}>
-          {rows.map(([label, value]) => (
-            <div
-              key={label}
-              className="grid gap-1 px-[22px] py-[18px] sm:grid-cols-[110px_1fr] sm:gap-4"
-            >
-              <dt className="font-semibold">{label}</dt>
-              <dd className="m-0 text-muted-foreground">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <Card className={cn(card, 'gap-0 p-0')}>
+          <dl className="m-0 divide-y divide-border">
+            {rows.map(([label, value]) => (
+              <div
+                key={label}
+                className="grid gap-1 px-[22px] py-[18px] sm:grid-cols-[110px_1fr] sm:gap-4"
+              >
+                <dt className="font-semibold">{label}</dt>
+                <dd className="m-0 text-muted">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
       </div>
     </section>
   )
@@ -216,25 +234,24 @@ function Requirements() {
 
 function Faq() {
   return (
-    <section id="faq" className="border-y border-border bg-muted py-[72px] sm:py-24">
+    <section id="faq" className="border-y border-border bg-background-secondary py-[72px] sm:py-24">
       <div className="mx-auto w-[min(760px,100%-40px)]">
         <SectionTitle title="Questions" />
-        <div className="mt-10 border-t border-border">
+        <Accordion className="mt-10">
           {faq.map((item) => (
-            <details key={item.q} className="group border-b border-border">
-              <summary className="flex cursor-pointer list-none justify-between gap-4 px-1 py-5 text-[17px] font-semibold [&::-webkit-details-marker]:hidden">
-                {item.q}
-                <span
-                  className="text-[22px] leading-none text-primary transition-transform duration-200 group-open:rotate-45"
-                  aria-hidden="true"
-                >
-                  +
-                </span>
-              </summary>
-              <p className="px-1 pb-[22px] text-muted-foreground">{item.a}</p>
-            </details>
+            <Accordion.Item key={item.q} id={item.q}>
+              <Accordion.Heading>
+                <Accordion.Trigger className="py-5 text-left text-[17px] font-semibold">
+                  {item.q}
+                  <Accordion.Indicator className="text-accent" />
+                </Accordion.Trigger>
+              </Accordion.Heading>
+              <Accordion.Panel>
+                <Accordion.Body className="pb-5 text-base text-muted">{item.a}</Accordion.Body>
+              </Accordion.Panel>
+            </Accordion.Item>
           ))}
-        </div>
+        </Accordion>
       </div>
     </section>
   )
@@ -249,22 +266,22 @@ function FinalCta({ release }: { release: Release | null }) {
           alt=""
           width={72}
           height={72}
-          className="mx-auto mb-6 size-14 rounded-[14px] sm:size-[72px] sm:rounded-[18px] shadow-[0_20px_60px_-15px_rgb(85_82_230/0.55)]"
+          className="mx-auto mb-6 size-14 rounded-[14px] shadow-[0_20px_60px_-15px_rgb(85_82_230/0.55)] sm:size-[72px] sm:rounded-[18px]"
         />
-        <h2 className="mb-8 text-[clamp(30px,4vw,42px)] font-bold leading-tight">
+        <h2 className="mb-8 text-[clamp(30px,4vw,42px)] leading-tight font-bold">
           Make your next tutorial look sharp
         </h2>
         <DownloadButton release={release}>Download for Windows</DownloadButton>
-        <p className="mt-3.5 text-[13px] text-muted-foreground">
+        <p className="mt-3.5 text-[13px] text-muted">
           {release ? `Version ${release.version}` : 'Latest version'} ·{' '}
-          <a
+          <Link
             href={release?.notesUrl ?? RELEASES_URL}
             target="_blank"
             rel="noopener"
-            className="text-foreground underline"
+            className="text-[13px] text-foreground underline"
           >
             Release notes
-          </a>
+          </Link>
         </p>
       </div>
     </section>
@@ -273,21 +290,21 @@ function FinalCta({ release }: { release: Release | null }) {
 
 function Footer() {
   return (
-    <footer className="border-t border-border py-6 text-[13px] text-muted-foreground">
+    <footer className="border-t border-border py-6 text-[13px] text-muted">
       <div className={cn(wrap, 'flex flex-wrap items-center gap-[18px]')}>
         <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
           <img src={logo} alt="" width={20} height={20} className="rounded-[5px]" />
           Castwell
         </span>
         <span>Record, edit and export screen tutorials.</span>
-        <a
+        <Link
           href={REPO_URL}
           target="_blank"
           rel="noopener"
-          className="no-underline hover:text-foreground sm:ml-auto"
+          className="text-[13px] text-muted no-underline hover:text-foreground sm:ml-auto"
         >
           GitHub
-        </a>
+        </Link>
       </div>
     </footer>
   )

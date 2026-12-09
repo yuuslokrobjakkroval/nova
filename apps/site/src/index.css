@@ -1,26 +1,49 @@
+/* HeroUI v3 docs: import tailwindcss first, then @heroui/styles. */
 @import 'tailwindcss';
+@import '@heroui/styles';
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
 
-/* Colours follow the app's dark theme and the logo's teal-to-indigo gradient. */
 @theme {
   --font-sans: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, Consolas, monospace;
 
-  /* shadcn-style names, as in the rest of the workspace: text-primary, border-border, ... */
-  --color-background: #0f1117;
-  --color-foreground: #eceef3;
-  --color-card: #161a22;
-  --color-muted: #12151c;
-  --color-muted-foreground: #9aa0b0;
-  --color-primary: #3cc8b4;
-  --color-primary-hover: #55d6c3;
-  --color-primary-foreground: #06231f;
-  /* Solid, so a frame drawn with it (the phone bezel in the demo) looks the same over any background. */
-  --color-border: #262b35;
+  /* Platform colours, for the TikTok / YouTube / Discord chips. */
   --color-tiktok: #ff4f9a;
   --color-youtube: #ff6a4d;
   --color-discord: #8b8cff;
+}
+
+/* HeroUI's theme variables, set to Castwell's palette: the app's dark theme and the logo's
+   teal-to-indigo gradient. HeroUI declares its defaults inside cascade layers, so these unlayered
+   declarations win. The page is dark-only (index.html sets class="dark" data-theme="dark").
+   Tailwind classes follow from them: bg-background, bg-surface, text-muted, bg-accent, border-border… */
+:root {
+  --background: #0f1117;
+  --foreground: #eceef3;
+  /* Alternate section background (How it works, FAQ). */
+  --background-secondary: #12151c;
+  /* Cards and accordions. */
+  --surface: #161a22;
+  --surface-foreground: var(--foreground);
+  --surface-secondary: #12151c;
+  /* Cards are flat with a border, no drop shadow. */
+  --surface-shadow: none;
+  /* Secondary text. */
+  --muted: #9aa0b0;
+  /* Brand teal: primary buttons, icons, focus ring. */
+  --accent: #3cc8b4;
+  --accent-foreground: #06231f;
+  --accent-hover: #55d6c3;
+  --focus: #3cc8b4;
+  /* Solid, so a frame drawn with it (the phone bezel in the demo) looks the same over any background. */
+  --border: #262b35;
+  --separator: #262b35;
+  /* Secondary and outline buttons. */
+  --default: #1b202a;
+  --default-foreground: var(--foreground);
+  --link: var(--foreground);
+  --radius: 0.625rem;
 }
 
 @utility text-grad {
@@ -37,19 +60,14 @@
   html {
     scroll-behavior: smooth;
     scroll-padding-top: 72px;
-    color-scheme: dark;
   }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
   }
   h1,
   h2,
   h3 {
     letter-spacing: -0.02em;
-  }
-  :focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 3px;
   }
 }
 
