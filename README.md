@@ -1,6 +1,6 @@
 # NovaScreen
 
-Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Castwell, and before that Scaler; the code still uses the `scaler` names.)
+Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free.
 
 **[Download for Windows](https://github.com/yuuslokrobjakkroval/scaler/releases/latest)**
 
@@ -45,7 +45,7 @@ the encoder's buffering (about 0.55 s with NVENC), so after each recording `scal
 where the log moves the cursor with where the picture changes, and shifts the log and the system sound by
 the lag it finds.
 
-With **Scaler draws the cursor** (on by default) the recorder leaves the cursor out of the picture and logs
+With **Editable cursor** (on by default) the recorder leaves the cursor out of the picture and logs
 its shape too (arrow, text I-beam, hand, hidden). Exports then draw a smooth cursor from the log in the
 size chosen under Look (Off / Normal / Large / XL), through the zoom and the 3D lean; YouTube and Discord
 exports without the look go through the compositor for this as well. With no cursor in the picture, the
@@ -67,7 +67,7 @@ The UI is React + TypeScript with shadcn/ui and Tailwind in `apps/desktop/fronte
 engine as the CLI. A plain `cargo build -p scaler-desktop` debug build loads the dev server at
 `http://localhost:1420` (`npm run dev` in `frontend`); release builds embed `frontend/dist`.
 
-**Updates.** Scaler checks GitHub Releases at start, every two hours and when you come back to the window
+**Updates.** NovaScreen checks GitHub Releases at start, every two hours and when you come back to the window
 (unless turned off in System → Updates). A new version shows as a toast and a card in the sidebar; one
 click downloads it, installs it over the current version (no uninstall; recordings and settings stay) and
 restarts. It waits while you record or export.
@@ -86,7 +86,8 @@ and `SCALER_HIDDEN=1`.
 
 ## Landing page
 
-`apps/site/` is the download page: Vite + React + TypeScript + Tailwind, like the desktop UI.
+`apps/site/` is the download page: Vite + React + TypeScript + Tailwind, like the desktop UI, with HeroUI v3
+components.
 
 ```sh
 cd apps/site && npm install   # once
@@ -103,7 +104,7 @@ example with Dokploy: Build Type Dockerfile, Dockerfile Path `apps/site/Dockerfi
 
 ## Web server
 
-Run it on the PC with the GPU, then use Scaler from any browser, a phone included. Its page is the same
+Run it on the PC with the GPU, then use NovaScreen from any browser, a phone included. Its page is the same
 React app as the desktop (browser mode: uploads instead of local files, play/download instead of
 open-in-folder), so build the frontend first:
 
@@ -178,7 +179,7 @@ target/release/scaler batch "D:\Videos\OBS" --watch -p tiktok,youtube,discord --
 | `--dry-run` | Print the ffmpeg graphs and commands |
 
 `scaler batch <files or folders>` takes the same options as `run`. Folders are scanned for `.mkv .mp4 .mov .flv .ts`;
-scaler's own exports and OBS's remuxed duplicates (`rec.mkv` + `rec.mp4`) are ignored. With `--watch` it keeps
+NovaScreen's own exports and OBS's remuxed duplicates (`rec.mkv` + `rec.mp4`) are ignored. With `--watch` it keeps
 running and processes each recording once OBS has finished writing it (size stable and file no longer locked).
 
 | Preset | Output |
@@ -191,7 +192,7 @@ Audio for every preset: echo cancellation → noise suppression → high-pass 80
 it hears hum) → two-pass loudnorm to −14 LUFS / −1.5 dBTP → 48 kHz. Disable the cleanup with
 `--no-audio-clean` (or `--noise off`); choose an OBS track with `--audio-track N`.
 
-Echo cancellation works on recordings from Scaler's own recorder, which keep the system sound on a track of
+Echo cancellation works on recordings from NovaScreen's own recorder, which keep the system sound on a track of
 its own: that is exactly what the speakers played, so `voice.rs` finds how late it reaches the microphone
 (phase-transform cross-correlation) and subtracts what the room did to it with a partitioned-block
 frequency-domain adaptive filter (two filters, so talking over the sound never throws the output off). With
@@ -236,6 +237,10 @@ captions, 45 s parts and chapters, takes about 2.5 minutes on an RTX 5050 and fi
 - Don't add text or filters in TikTok's editor (it re-encodes)
 
 ## Layout
+
+The names in the code (the `scaler-*` crates, the `scaler` command, the `%LOCALAPPDATA%\scaler` data folder,
+the `SCALER_*` variables and `<name>.scaler.json`) are internal and stay as they are, so existing installs,
+scripts and saved edits keep working.
 
 ```
 crates/
