@@ -2,6 +2,8 @@
 
 Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Scaler; the code still uses the `scaler` names.)
 
+**[Download for Windows](https://yuuslokrobjakkroval.github.io/scaler/)**
+
 Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for TikTok, YouTube and Discord.
 
 ## Status
@@ -81,6 +83,22 @@ A plain `cargo tauri build` now needs
 
 For automated UI tests, debug builds accept `SCALER_DEVTOOLS_PORT=9333` (Chrome DevTools remote debugging)
 and `SCALER_HIDDEN=1`.
+
+## Landing page
+
+`apps/site/` is the download page: Vite + React + TypeScript + Tailwind, like the desktop UI.
+
+```sh
+cd apps/site && npm install   # once
+npm run dev                   # http://localhost:5180 with hot reload
+npm run build                 # static files in apps/site/dist
+```
+
+The text lives in `src/content.tsx`, the sections in `src/App.tsx`, the animated hero demo in
+`src/components/Demo.tsx` + `demo.css`. The download buttons ask the GitHub API for the latest release and link its `*_x64-setup.exe` directly, so
+a new release shows up on the page with no edit (without JavaScript they link to the releases page).
+`.github/workflows/site.yml` builds it and publishes it to GitHub Pages on every change under `apps/site/` (one-time
+setup: Settings → Pages → Source: GitHub Actions).
 
 ## Web server
 

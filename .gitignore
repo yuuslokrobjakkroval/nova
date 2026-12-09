@@ -4,3 +4,4 @@ node_modules/
 apps/desktop/frontend/dist/
 *.key
 .vite/
+/apps/site/dist/
