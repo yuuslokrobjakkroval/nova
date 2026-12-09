@@ -2,7 +2,7 @@
 
 Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free. (Formerly Scaler; the code still uses the `scaler` names.)
 
-**[Download for Windows](https://yuuslokrobjakkroval.github.io/scaler/)**
+**[Download for Windows](https://github.com/yuuslokrobjakkroval/scaler/releases/latest)**
 
 Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for TikTok, YouTube and Discord.
 
@@ -97,8 +97,9 @@ npm run build                 # static files in apps/site/dist
 The text lives in `src/content.tsx`, the sections in `src/App.tsx`, the animated hero demo in
 `src/components/Demo.tsx` + `demo.css`. The download buttons ask the GitHub API for the latest release and link its `*_x64-setup.exe` directly, so
 a new release shows up on the page with no edit (without JavaScript they link to the releases page).
-`.github/workflows/site.yml` builds it and publishes it to GitHub Pages on every change under `apps/site/` (one-time
-setup: Settings → Pages → Source: GitHub Actions).
+It deploys as a Docker image (`apps/site/Dockerfile`: Node builds it, nginx serves it on port 80), for
+example with Dokploy: Build Type Dockerfile, Dockerfile Path `apps/site/Dockerfile`, Docker Context Path
+`apps/site`, Watch Paths `apps/site/**`, domain on container port 80.
 
 ## Web server
 

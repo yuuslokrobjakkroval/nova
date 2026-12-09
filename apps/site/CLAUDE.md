@@ -86,9 +86,21 @@ one. Things that are true today and easy to get wrong:
 
 ## Deployment
 
-`.github/workflows/site.yml` builds this folder and publishes `dist/` to GitHub Pages on every push to `main`
-that touches `apps/site/**` (or by hand: Actions → Landing page → Run workflow). Pages must be set to
-"GitHub Actions" in the repo settings. `dist/` is git-ignored.
+Deployed with **Dokploy** as a Docker image:
+
+- `Dockerfile`: stage 1 (`node:22-alpine`) runs `npm ci` and `npm run build`; stage 2 (`nginx:1.27-alpine`) serves
+  `dist/` on port 80 with a `/healthz` healthcheck. The build context is this folder (`.dockerignore` keeps
+  `node_modules`, `dist` and `.claude` out).
+- `nginx.conf`: gzip; `assets/*` cached for a year (Vite hashes their names), everything else `no-cache` so a deploy
+  shows at once; security headers including a Content-Security-Policy. **If the page starts loading anything from
+  another origin (analytics, a video host, an API), add that origin to the CSP** in both places it appears, or the
+  browser blocks it. nginx's `add_header` in a `location` replaces the server-level headers, which is why they are
+  repeated there.
+- Dokploy application settings: Build Type `Dockerfile`, Dockerfile Path `apps/site/Dockerfile`, Docker Context
+  Path `apps/site`, Watch Paths `apps/site/**` (so app-only commits don't redeploy the site), domain on container
+  port 80 with HTTPS (Traefik terminates TLS; nginx only speaks HTTP).
+
+`dist/` is git-ignored.
 
 ## Safety rules
 
