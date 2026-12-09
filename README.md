@@ -2,7 +2,7 @@
 
 Record your screen, edit, and export sharp videos for TikTok, YouTube and Discord, free.
 
-**[Download for Windows](https://github.com/yuuslokrobjakkroval/scaler/releases/latest)**
+**[Download for Windows](https://github.com/yuuslokrobjakkroval/nova/releases/latest)**
 
 Turns OBS screen recordings (tech tutorials, 4–20 min) into sharp uploads for TikTok, YouTube and Discord.
 
@@ -77,7 +77,7 @@ builds the installer signed with `%USERPROFILE%\.tauri\scaler.key` (back it up a
 it no update can reach existing installs), commits and tags `v<version>`, pushes, creates the GitHub release
 with the installer and `latest.json`, and checks that the update address offers it. If the build fails the
 version change is undone. `-BuildOnly` makes a local signed build without touching git or GitHub. The repo is
-set in `apps/desktop/tauri.conf.json` → `plugins.updater.endpoints` (currently `yuuslokrobjakkroval/scaler`).
+set in `apps/desktop/tauri.conf.json` → `plugins.updater.endpoints` (currently `yuuslokrobjakkroval/nova`).
 A plain `cargo tauri build` now needs
 `TAURI_SIGNING_PRIVATE_KEY` set too, because the build signs its update files.
 

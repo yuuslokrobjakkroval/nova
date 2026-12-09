@@ -49,7 +49,7 @@ line width.
   (`.ring.r1`, `.ring.r2`, and the cursor keyframes); move a click point and recompute them together. This file is
   plain CSS on purpose: it is an illustration, not layout.
 - `src/lib/release.ts`: `useLatestRelease()` asks the GitHub API for the latest release of
-  `yuuslokrobjakkroval/scaler` and returns the `*_x64-setup.exe` asset's direct link, version, size and date.
+  `yuuslokrobjakkroval/nova` and returns the `*_x64-setup.exe` asset's direct link, version, size and date.
   Until it answers (or if it fails) the download buttons link to `.../releases/latest`, so they always work.
   The installer name comes from `scripts/release.ps1` (`NovaScreen_<version>_x64-setup.exe`); if that naming
   changes, update the regex here.

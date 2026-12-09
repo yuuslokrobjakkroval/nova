@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export const REPO = 'yuuslokrobjakkroval/scaler'
+export const REPO = 'yuuslokrobjakkroval/nova'
 export const REPO_URL = `https://github.com/${REPO}`
 /** Where the download buttons go until (or unless) GitHub tells us the installer's own address. */
 export const RELEASES_URL = `${REPO_URL}/releases/latest`
