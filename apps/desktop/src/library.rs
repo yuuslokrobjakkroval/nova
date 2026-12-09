@@ -20,6 +20,8 @@ use crate::{Res, lock};
 pub enum Kind {
     /// A recording (from NovaScreen or OBS).
     Recording,
+    /// An instant replay clip (NovaScreen Clip <time>.mp4): edited and exported like a recording.
+    Replay,
     /// A full-length export for one platform.
     Export,
     /// One of the short clips from auto clips.
@@ -105,7 +107,8 @@ fn classify(p: &Path) -> Option<(Kind, Option<&'static str>, Option<u32>, Option
         return None;
     }
     if !is_our_output(p) {
-        return Some((Kind::Recording, None, None, None));
+        let kind = if stem.starts_with("NovaScreen Clip ") { Kind::Replay } else { Kind::Recording };
+        return Some((kind, None, None, None));
     }
     // `<rec>.<platform>[.partN|.clipN].mp4`
     let numbered = |label: &str| match stem.rsplit_once(label) {
@@ -212,8 +215,8 @@ fn list(folder: PathBuf, handle: &AppHandle) -> Res<Listing> {
             });
             Some(Item {
                 name: path.file_name()?.to_string_lossy().into_owned(),
-                edited: kind == Kind::Recording && folder.join(format!("{stem}.scaler.json")).exists(),
-                cursor: kind == Kind::Recording && folder.join(format!("{stem}.cursor.json")).exists(),
+                edited: matches!(kind, Kind::Recording | Kind::Replay) && folder.join(format!("{stem}.scaler.json")).exists(),
+                cursor: matches!(kind, Kind::Recording | Kind::Replay) && folder.join(format!("{stem}.cursor.json")).exists(),
                 kind,
                 platform,
                 number,
@@ -375,6 +378,8 @@ mod tests {
         let k = |n: &str| classify(Path::new(n)).map(|c| (c.0, c.1, c.2, c.3));
         assert!(matches!(k("NovaScreen 2026-12-09 10-00-00.mkv"), Some((Kind::Recording, None, None, None))));
         assert!(k("NovaScreen 2026-12-09 10-00-00.part.mkv").is_none());
+        assert!(matches!(k("NovaScreen Clip 2026-12-09 10-00-00.mp4"), Some((Kind::Replay, None, None, None))));
+        assert!(matches!(k("NovaScreen Clip 2026-12-09 10-00-00.tiktok.mp4"), Some((Kind::Export, Some("tiktok"), None, Some(_)))));
         assert!(k("rec.cursor.json").is_none());
         assert!(matches!(k("rec.tiktok.mp4"), Some((Kind::Export, Some("tiktok"), None, Some(r))) if r == "rec"));
         assert!(matches!(k("rec.tiktok.clip3.mp4"), Some((Kind::Clip, Some("tiktok"), Some(3), Some(r))) if r == "rec"));

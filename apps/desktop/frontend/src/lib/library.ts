@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { errorText, on } from "./backend";
 import { useRec } from "./recorder";
 
-export type ItemKind = "recording" | "export" | "clip" | "part";
+export type ItemKind = "recording" | "replay" | "export" | "clip" | "part";
 
 export interface LibraryItem {
   path: string;
@@ -148,7 +148,7 @@ export function matches(item: LibraryItem, filter: Filter, favorites: string[]):
     case "recordings":
       return item.kind === "recording";
     case "clips":
-      return item.kind === "clip";
+      return item.kind === "clip" || item.kind === "replay";
     case "exports":
       return item.kind === "export" || item.kind === "part";
     case "favorites":
@@ -165,6 +165,9 @@ export function subscribeLibrary() {
   };
   return [
     on("rec", (e) => {
+      if (e.kind === "saved") soon();
+    }),
+    on("replay", (e) => {
       if (e.kind === "saved") soon();
     }),
     on("job", (j) => {

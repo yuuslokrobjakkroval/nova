@@ -60,6 +60,9 @@ export interface RecPrefs {
   autoQueue: boolean;
   /** Leave the cursor out of the video; exports and the editor draw it (Look: Cursor). */
   drawCursor: boolean;
+  /** Instant replay: keep the last seconds, saved with the clip hotkey. */
+  replay: boolean;
+  replaySeconds: number;
 }
 
 const DEFAULT_PREFS: RecPrefs = {
@@ -77,6 +80,8 @@ const DEFAULT_PREFS: RecPrefs = {
   minimize: true,
   autoQueue: false,
   drawCursor: true,
+  replay: false,
+  replaySeconds: 30,
 };
 
 const PREFS_KEY = "scaler.rec";
@@ -139,7 +144,7 @@ export const rec = {
   sources: () => invoke<Sources>("rec_sources"),
   windows: () => invoke<WindowInfo[]>("rec_windows"),
   status: () => invoke<{ running: boolean; last: RecEvent | null }>("rec_status"),
-  start: (opts: unknown, minimize: boolean) => invoke<string>("rec_start", { opts, minimize }),
+  start: (opts: unknown, minimize: boolean, quiet: boolean) => invoke<string>("rec_start", { opts, minimize, quiet }),
   stop: () => invoke<void>("rec_stop"),
   /** Mark the moment just recorded as a clip; false when nothing is recording. */
   mark: () => invoke<boolean>("rec_mark"),
@@ -200,12 +205,14 @@ export function blocker(p: RecPrefs): string | null {
 
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
-export async function startRecording() {
+/** quiet: from the hotkey, maybe inside a game: start at once (no countdown), and the
+ *  app does not minimize or come back; a sound confirms instead. */
+export async function startRecording(quiet = false) {
   const st = useRec.getState();
   if (st.phase !== "idle") return;
   const src = source(st.prefs);
   if (typeof src === "string") return void toast.error(src);
-  if (st.prefs.countdown) {
+  if (st.prefs.countdown && !quiet) {
     useRec.setState({ phase: "countdown", count: 3 });
     await new Promise<void>((done) => {
       countdownTimer = setInterval(() => {
@@ -219,14 +226,14 @@ export async function startRecording() {
     });
     if (useRec.getState().phase !== "countdown") return; // cancelled
   }
-  await begin(src);
+  await begin(src, quiet);
 }
 
 export function cancelCountdown() {
   if (useRec.getState().phase === "countdown") useRec.setState({ phase: "idle", count: 0 });
 }
 
-async function begin(src: Source) {
+async function begin(src: Source, quiet: boolean) {
   const p = useRec.getState().prefs;
   const folder = p.folder ?? useRec.getState().sources?.folder;
   if (!folder) return void toast.error("Choose a folder for recordings first.");
@@ -244,6 +251,7 @@ async function begin(src: Source) {
         draw_cursor: p.drawCursor,
       },
       p.minimize,
+      quiet,
     );
     useRec.setState({ phase: "recording", path });
   } catch (e) {
@@ -265,9 +273,9 @@ export async function stopRecording() {
 }
 
 /** Start, or stop, from the hotkey or the big button. */
-export function toggleRecording() {
+export function toggleRecording(quiet = false) {
   const phase = useRec.getState().phase;
-  if (phase === "idle") void startRecording();
+  if (phase === "idle") void startRecording(quiet);
   else void stopRecording();
 }
 
@@ -319,7 +327,7 @@ export function subscribeRecorder() {
   }, () => {});
   return [
     on("rec", onRec),
-    on("rec-hotkey", () => toggleRecording()),
+    on("rec-hotkey", () => toggleRecording(true)),
     on("region-picked", (area) => {
       if (area) useRec.getState().setPrefs({ mode: "area", area, monitor: area.monitor });
     }),

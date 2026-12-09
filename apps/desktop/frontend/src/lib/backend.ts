@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { Area, RecEvent } from "./recorder";
+import type { ReplayEvent } from "./replay";
 import type { Check, JobSpec, JobView, Monitor, TrackerEvent, WatchStatus } from "./types";
 
 export const backend = {
@@ -51,6 +52,7 @@ export interface Events {
   /** A recording made from the launch bar was saved: the main window opens it. */
   "bar-take": string;
   "editor-proxy": number;
+  replay: ReplayEvent;
 }
 
 export function on<K extends keyof Events>(name: K, handler: (payload: Events[K]) => void): Promise<UnlistenFn> {

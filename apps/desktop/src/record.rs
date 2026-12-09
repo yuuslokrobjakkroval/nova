@@ -2,6 +2,7 @@
 //! hidden from the recording) and the area picker ("region" window).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use scaler_capture::input::{self, Monitor};
@@ -21,6 +22,9 @@ pub const CLIP_HOTKEY: &str = "CommandOrControl+Shift+F10";
 pub struct Rec {
     recorder: Mutex<Option<ScreenRecorder>>,
     last: Arc<Mutex<Option<RecEvent>>>,
+    /// Started with the hotkey: no recording bar, and the app stays out of the way (a game
+    /// keeps the screen) when it starts and stops.
+    quiet: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -79,7 +83,8 @@ pub fn rec_status(rec: State<'_, Rec>) -> RecStatus {
 }
 
 #[tauri::command]
-pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>, handle: AppHandle) -> Res<PathBuf> {
+pub async fn rec_start(opts: RecordOptions, minimize: bool, quiet: Option<bool>, rec: State<'_, Rec>, handle: AppHandle) -> Res<PathBuf> {
+    let quiet = quiet.unwrap_or(false);
     let mut slot = lock(&rec.recorder);
     if slot.as_ref().is_some_and(ScreenRecorder::is_running) {
         return Err("already recording".into());
@@ -91,10 +96,13 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
     };
     // Out of the way before the first frame.
     // (Not when it is hidden behind the launch bar: minimizing would put it on the taskbar.)
-    if minimize && let Some(w) = handle.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
+    if minimize && !quiet && let Some(w) = handle.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) {
         let _ = w.minimize();
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
+    // Instant replay waits while a full recording runs.
+    crate::replay::pause(&handle);
+    rec.quiet.store(quiet, Ordering::Relaxed);
     let last = rec.last.clone();
     let h = handle.clone();
     *lock(&last) = None;
@@ -114,7 +122,12 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
     let r = match started {
         Ok(r) => r,
         Err(e) => {
-            finished_window(&handle);
+            if quiet {
+                crate::sound::play(crate::sound::Cue::Error);
+            } else {
+                finished_window(&handle);
+            }
+            crate::replay::resume(&handle);
             return Err(e);
         }
     };
@@ -122,7 +135,9 @@ pub async fn rec_start(opts: RecordOptions, minimize: bool, rec: State<'_, Rec>,
     *slot = Some(r);
     drop(slot);
 
-    if let Err(e) = open_hud(&handle, hud_monitor) {
+    if quiet {
+        crate::sound::play(crate::sound::Cue::Start);
+    } else if let Err(e) = open_hud(&handle, hud_monitor) {
         eprintln!("recording bar: {e}");
     }
     Ok(path)
@@ -147,7 +162,10 @@ pub fn mark(rec: &Rec) -> bool {
 /// Finish the recording. Returns at once; the "rec" event reports the saved file.
 #[tauri::command]
 pub fn rec_stop(rec: State<'_, Rec>) {
-    if let Some(r) = lock(&rec.recorder).as_ref() {
+    if let Some(r) = lock(&rec.recorder).as_ref().filter(|r| r.is_running()) {
+        if rec.quiet.load(Ordering::Relaxed) {
+            crate::sound::play(crate::sound::Cue::Stop);
+        }
         r.request_stop();
     }
 }
@@ -157,6 +175,19 @@ pub fn rec_stop(rec: State<'_, Rec>) {
 fn finished(handle: &AppHandle, take: Option<PathBuf>) {
     if let Some(w) = handle.get_webview_window("hud") {
         let _ = w.close();
+    }
+    crate::replay::resume(handle);
+    let quiet = handle.try_state::<Rec>().is_some_and(|r| r.quiet.swap(false, Ordering::Relaxed));
+    if quiet {
+        // Started with the hotkey: stay out of the way (the Library shows the new file).
+        if take.is_none() {
+            crate::sound::play(crate::sound::Cue::Error);
+        }
+        if let Some(rec) = handle.try_state::<Rec>() {
+            let done = lock(&rec.recorder).take();
+            drop(done);
+        }
+        return;
     }
     // Recorded from the launch bar: the full app takes over, with the take in the editor.
     if handle.get_webview_window(crate::bar::LABEL).is_some() {

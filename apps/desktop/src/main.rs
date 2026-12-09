@@ -8,6 +8,8 @@ mod bar;
 mod editor;
 mod library;
 mod record;
+mod replay;
+mod sound;
 mod watch;
 
 use std::path::PathBuf;
@@ -231,6 +233,7 @@ fn shutdown(handle: &AppHandle) {
         *lock(&app.watcher) = None;
     }
     record::shutdown(handle);
+    replay::shutdown(handle);
 }
 
 // ---- watch folder ------------------------------------------------------------
@@ -285,8 +288,10 @@ fn main() {
                     }
                     let clip = record::CLIP_HOTKEY.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok_and(|c| &c == shortcut);
                     if clip {
-                        if let Some(rec) = app.try_state::<record::Rec>() {
-                            record::mark(&rec);
+                        // While recording: mark the moment. Otherwise: save the instant replay.
+                        let marked = app.try_state::<record::Rec>().is_some_and(|rec| record::mark(&rec));
+                        if !marked {
+                            replay::save(app);
                         }
                     } else {
                         let _ = app.emit_to("main", "rec-hotkey", ());
@@ -297,6 +302,7 @@ fn main() {
         .manage(record::Rec::default())
         .manage(editor::EditorState::default())
         .manage(library::LibraryState::default())
+        .manage(replay::ReplayState::default())
         .setup(|a| {
             // Another program (or a second Scaler) may own the hotkey: record without it then.
             {
@@ -407,6 +413,9 @@ fn main() {
             library::library_list,
             library::library_thumb,
             library::library_trash,
+            replay::replay_set,
+            replay::replay_status,
+            replay::replay_save,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the NovaScreen app");

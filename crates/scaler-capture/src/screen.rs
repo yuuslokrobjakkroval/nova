@@ -26,7 +26,7 @@ const TICK: Duration = Duration::from_millis(8);
 
 // ---- what can be recorded -------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
     /// A whole monitor (index as in `input::monitors()`).
@@ -303,7 +303,7 @@ impl Plan {
 }
 
 /// The `gfxcapture` source for `source`, and the captured area in screen coordinates.
-fn capture_filter(source: &Source, fps: u32, cursor: bool) -> Result<(String, Rect), String> {
+pub(crate) fn capture_filter(source: &Source, fps: u32, cursor: bool) -> Result<(String, Rect), String> {
     let common = format!("capture_cursor={}:max_framerate={fps}", cursor as u8);
     match source {
         Source::Monitor { index } => {
@@ -349,10 +349,10 @@ struct Job {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Progress {
-    out_time_s: f64,
-    bytes: u64,
-    at: Option<Instant>,
+pub(crate) struct Progress {
+    pub(crate) out_time_s: f64,
+    pub(crate) bytes: u64,
+    pub(crate) at: Option<Instant>,
 }
 
 impl Job {
@@ -510,7 +510,7 @@ impl Job {
 }
 
 /// When the video cannot tell (the cursor hardly moved): the lag measured with NVENC.
-const DEFAULT_LAG_S: f64 = 0.55;
+pub(crate) const DEFAULT_LAG_S: f64 = 0.55;
 
 fn shift_instant(t: Instant, by_s: f64) -> Instant {
     let d = Duration::from_secs_f64(by_s.abs());
@@ -541,7 +541,7 @@ fn signed_secs(a: Instant, b: Instant) -> f64 {
     if a >= b { a.duration_since(b).as_secs_f64() } else { -b.duration_since(a).as_secs_f64() }
 }
 
-fn friendly_error(tail: &str) -> String {
+pub(crate) fn friendly_error(tail: &str) -> String {
     if tail.is_empty() {
         return "ffmpeg stopped before recording anything".into();
     }
@@ -595,7 +595,7 @@ fn mix_system_audio(plan: &Plan, sys: &LoopbackResult, offset_s: f64) -> Result<
 
 // ---- ffmpeg plumbing ------------------------------------------------------------------
 
-fn no_window(mut c: Command) -> Command {
+pub(crate) fn no_window(mut c: Command) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -605,12 +605,12 @@ fn no_window(mut c: Command) -> Command {
     c
 }
 
-fn path_str(p: &Path) -> Result<String, String> {
+pub(crate) fn path_str(p: &Path) -> Result<String, String> {
     p.to_str().map(str::to_owned).ok_or_else(|| format!("path is not valid UTF-8: {}", p.display()))
 }
 
 /// `-progress pipe:1` blocks, one value per line, ending with `progress=continue|end`.
-fn read_progress(out: Option<impl Read + Send + 'static>) -> Receiver<Progress> {
+pub(crate) fn read_progress(out: Option<impl Read + Send + 'static>) -> Receiver<Progress> {
     let (tx, rx) = mpsc::channel();
     if let Some(out) = out {
         std::thread::spawn(move || {
@@ -635,7 +635,7 @@ fn read_progress(out: Option<impl Read + Send + 'static>) -> Receiver<Progress> 
 }
 
 /// Keep ffmpeg's last stderr lines for error messages.
-fn keep_tail(err: Option<impl Read + Send + 'static>) -> Arc<Mutex<Vec<String>>> {
+pub(crate) fn keep_tail(err: Option<impl Read + Send + 'static>) -> Arc<Mutex<Vec<String>>> {
     let tail = Arc::new(Mutex::new(Vec::new()));
     if let Some(err) = err {
         let t = tail.clone();
@@ -653,7 +653,7 @@ fn keep_tail(err: Option<impl Read + Send + 'static>) -> Arc<Mutex<Vec<String>>>
     tail
 }
 
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -708,36 +708,23 @@ impl Loopback {
     }
 }
 
-fn loopback_thread(
-    file: std::fs::File,
-    speaker: Option<String>,
-    stop: Receiver<()>,
-    ready: mpsc::Sender<Result<(), String>>,
-) -> Result<LoopbackResult, String> {
+/// Start WASAPI loopback on the selected playback device (or the Windows default). The
+/// stream must stay on the calling thread; sound arrives on the channel, stamped with
+/// when it came. Returns the stream, its rate and its channel count.
+pub(crate) fn open_loopback(speaker: Option<String>) -> Result<(cpal::Stream, u32, u16, Receiver<(Instant, Vec<f32>)>), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-    let fail = |e: String| {
-        let _ = ready.send(Err(e.clone()));
-        Err(e)
-    };
     let host = cpal::default_host();
     let device = if let Some(name) = speaker {
-        let outputs = match host.output_devices() {
-            Ok(outputs) => outputs,
-            Err(e) => return fail(e.to_string()),
-        };
-        let Some(device) = outputs.into_iter().find(|device| device.name().ok().as_deref() == Some(name.as_str())) else {
-            return fail(format!("playback device is unavailable: {name}"));
-        };
-        device
+        let outputs = host.output_devices().map_err(|e| e.to_string())?;
+        outputs
+            .into_iter()
+            .find(|device| device.name().ok().as_deref() == Some(name.as_str()))
+            .ok_or_else(|| format!("playback device is unavailable: {name}"))?
     } else {
-        let Some(device) = host.default_output_device() else { return fail("no playback device".into()) };
-        device
+        host.default_output_device().ok_or("no playback device")?
     };
-    let config = match device.default_output_config() {
-        Ok(c) => c,
-        Err(e) => return fail(e.to_string()),
-    };
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate().0;
     let channels = config.channels();
     let format = config.sample_format();
@@ -745,28 +732,33 @@ fn loopback_thread(
     let (tx, rx) = mpsc::channel::<(Instant, Vec<f32>)>();
     let err_fn = |e| eprintln!("system audio: {e}");
     let stream = match format {
-        cpal::SampleFormat::F32 => {
-            let tx = tx.clone();
-            device.build_input_stream(&config.into(), move |d: &[f32], _: &_| drop(tx.send((Instant::now(), d.to_vec()))), err_fn, None)
-        }
-        cpal::SampleFormat::I16 => {
-            let tx = tx.clone();
-            device.build_input_stream(
-                &config.into(),
-                move |d: &[i16], _: &_| drop(tx.send((Instant::now(), d.iter().map(|s| *s as f32 / 32768.0).collect()))),
-                err_fn,
-                None,
-            )
-        }
-        other => return fail(format!("unsupported sample format {other:?}")),
-    };
-    let stream = match stream {
-        Ok(s) => s,
-        Err(e) => return fail(e.to_string()),
-    };
-    if let Err(e) = stream.play() {
-        return fail(e.to_string());
+        cpal::SampleFormat::F32 => device.build_input_stream(&config.into(), move |d: &[f32], _: &_| drop(tx.send((Instant::now(), d.to_vec()))), err_fn, None),
+        cpal::SampleFormat::I16 => device.build_input_stream(
+            &config.into(),
+            move |d: &[i16], _: &_| drop(tx.send((Instant::now(), d.iter().map(|s| *s as f32 / 32768.0).collect()))),
+            err_fn,
+            None,
+        ),
+        other => return Err(format!("unsupported sample format {other:?}")),
     }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, rate, channels, rx))
+}
+
+fn loopback_thread(
+    file: std::fs::File,
+    speaker: Option<String>,
+    stop: Receiver<()>,
+    ready: mpsc::Sender<Result<(), String>>,
+) -> Result<LoopbackResult, String> {
+    let (stream, rate, channels, rx) = match open_loopback(speaker) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = ready.send(Err(e.clone()));
+            return Err(e);
+        }
+    };
     let started = Instant::now();
     let _ = ready.send(Ok(()));
 

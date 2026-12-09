@@ -25,6 +25,7 @@ import { checkForUpdate, loadVersion, watchForUpdates } from "@/lib/updater";
 import { addFiles, connectEvents, loadJobs, uploadsBusy } from "@/lib/web";
 import { LibraryPage } from "@/pages/library";
 import { subscribeLibrary } from "@/lib/library";
+import { subscribeReplay } from "@/lib/replay";
 import { LoginPage } from "@/pages/login";
 import { EditPage } from "@/pages/edit";
 import { QueuePage } from "@/pages/queue";
@@ -72,6 +73,7 @@ function useDesktop(onConfirmClose: () => void) {
       on("confirm-close", onConfirmClose),
       ...subscribeRecorder(),
       ...subscribeLibrary(),
+      ...subscribeReplay(),
     ];
 
     if (!booted) {

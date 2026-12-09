@@ -9,6 +9,8 @@ pub mod recorder;
 #[cfg(windows)]
 pub mod input;
 #[cfg(windows)]
+pub mod replay;
+#[cfg(windows)]
 pub mod screen;
 #[cfg(windows)]
 pub mod thumb;

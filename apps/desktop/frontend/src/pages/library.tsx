@@ -42,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { backend } from "@/lib/backend";
 import { openInEditor } from "@/lib/editor";
@@ -59,6 +60,7 @@ import {
   wantThumb,
 } from "@/lib/library";
 import { CLIP_HOTKEY_LABEL, HOTKEY_LABEL, startRecording, stopRecording, useRec } from "@/lib/recorder";
+import { REPLAY_LENGTHS, lengthLabel, saveReplay, setReplay, useReplay } from "@/lib/replay";
 import { addPaths, fail, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -81,13 +83,14 @@ const stem = (name: string) => name.replace(/\.[^.]+$/, "");
 
 /** The card's title: the recording's name (exports carry it before their platform). */
 function title(item: LibraryItem): string {
-  if (item.kind === "recording") return stem(item.name);
+  if (item.kind === "recording" || item.kind === "replay") return stem(item.name);
   return item.source ? stem(basename(item.source)) : stem(item.name).replace(/\.(tiktok|youtube|discord)(\.(clip|part)\d+)?$/, "");
 }
 
 /** "Recording", "TikTok", "TikTok clip 3", "Discord part 2". */
 function kindLabel(item: LibraryItem): string {
   if (item.kind === "recording") return "Recording";
+  if (item.kind === "replay") return "Instant clip";
   const p = item.platform ? platformName(item.platform) : "Export";
   if (item.kind === "clip") return `${p} clip ${item.number ?? ""}`.trim();
   if (item.kind === "part") return `${p} part ${item.number ?? ""}`.trim();
@@ -114,9 +117,12 @@ function resolution(item: LibraryItem): string | null {
   return item.height > item.width ? `${label} vertical` : label;
 }
 
+/** Recordings and instant clips open in the editor and export with the settings. */
+const editable = (item: LibraryItem) => item.kind === "recording" || item.kind === "replay";
+
 /** Open a recording in the editor; play anything else in the default player. */
 function openItem(item: LibraryItem) {
-  if (item.kind === "recording") void openInEditor(item.path);
+  if (editable(item)) void openInEditor(item.path);
   else backend.openPath(item.path).catch(fail);
 }
 
@@ -234,7 +240,7 @@ export function LibraryPage() {
             <AlertDialogTitle>Delete this video?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleting && basename(deleting.path)} goes to the Recycle Bin
-              {deleting?.kind === "recording" ? ", with its cursor log and edits. Its exports stay." : "."} You can restore it from there.
+              {deleting && editable(deleting) ? ", with its cursor log and edits. Its exports stay." : "."} You can restore it from there.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -268,7 +274,26 @@ function TopBar() {
   const elapsed = useRec((s) => s.elapsed);
   const marks = useRec((s) => s.marks);
   const setPage = useStore((s) => s.setPage);
+  const replayOn = useRec((s) => s.prefs.replay);
+  const seconds = useRec((s) => s.prefs.replaySeconds);
+  const setPrefs = useRec((s) => s.setPrefs);
+  const replay = useReplay((s) => s.phase);
+  const replayError = useReplay((s) => s.error);
   const busy = phase !== "idle";
+
+  const replayTone = replay === "on" || replay === "saving" ? "bg-emerald-500" : replay === "error" ? "bg-destructive" : replay === "paused" || replay === "starting" ? "bg-amber-400" : "bg-muted-foreground/40";
+  const replayHint =
+    replay === "on"
+      ? `Keeping the last ${lengthLabel(seconds)}`
+      : replay === "saving"
+        ? "Saving the clip…"
+        : replay === "paused"
+          ? "Paused while recording"
+          : replay === "starting"
+            ? "Starting…"
+            : replay === "error"
+              ? (replayError ?? "Stopped")
+              : "Off";
 
   return (
     <div className="flex h-14 shrink-0 items-center gap-5 border-b bg-sidebar/40 px-5">
@@ -278,8 +303,42 @@ function TopBar() {
       </div>
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Keys keys={CLIP_HOTKEY_LABEL} />
-        <span>Mark a clip{busy && marks ? ` (${marks})` : ""}</span>
+        <span>{busy ? `Mark a clip${marks ? ` (${marks})` : ""}` : replayOn ? `Clip last ${lengthLabel(seconds)}` : "Clip (turn on Instant replay)"}</span>
       </div>
+
+      <div className="flex items-center gap-2.5 rounded-lg border bg-background/60 py-1 pr-1 pl-3">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="flex items-center gap-2 text-sm">
+              <span className={cn("size-2 rounded-full", replayTone, replay === "on" && "animate-pulse")} />
+              <span className="font-medium">Instant replay</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">
+            {replayHint}. Keeps recording the screen in the background, so {CLIP_HOTKEY_LABEL} can save what just happened. Uses the
+            GPU encoder all the time it is on, and pauses during full recordings.
+          </TooltipContent>
+        </Tooltip>
+        <Switch checked={replayOn} onCheckedChange={setReplay} aria-label="Instant replay" />
+        <Select value={String(seconds)} onValueChange={(v) => setPrefs({ replaySeconds: Number(v) })}>
+          <SelectTrigger size="sm" className="h-7 w-[84px]" aria-label="Clip length">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {REPLAY_LENGTHS.map((s) => (
+              <SelectItem key={s} value={String(s)}>
+                {lengthLabel(s)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {replayOn && (
+          <Button size="sm" variant="secondary" className="h-7" onClick={saveReplay} disabled={replay !== "on"}>
+            {replay === "saving" ? <Loader2 className="animate-spin" /> : <Scissors />} Save clip
+          </Button>
+        )}
+      </div>
+
       <div className="ml-auto flex items-center gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -427,7 +486,7 @@ function Thumb({ item }: { item: LibraryItem }) {
 }
 
 function Card({ item, favorite, onDelete }: { item: LibraryItem; favorite: boolean; onDelete: () => void }) {
-  const isRec = item.kind === "recording";
+  const isRec = editable(item);
   const res = resolution(item);
   return (
     <div className="group flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20">
@@ -439,7 +498,7 @@ function Card({ item, favorite, onDelete }: { item: LibraryItem; favorite: boole
         <span
           className={cn(
             "absolute top-2 left-2 rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm",
-            item.kind === "recording" ? "bg-black/60" : item.kind === "clip" ? "bg-primary/90 text-primary-foreground" : "bg-black/60",
+            item.kind === "clip" || item.kind === "replay" ? "bg-primary/90 text-primary-foreground" : "bg-black/60",
           )}
         >
           {kindLabel(item)}
