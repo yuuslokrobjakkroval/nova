@@ -102,13 +102,43 @@ export function CopyButton({ text }: { text: string }) {
   )
 }
 
-export function SectionTitle({ title, sub }: { title: string; sub?: string }) {
+/**
+ * A section's heading: a numbered label, a large left-aligned title and an optional line of
+ * context. The context sits to the right of the title on wide screens, or under it when `stacked`
+ * (for a heading that has a column of its own).
+ */
+export function SectionHeader({
+  index,
+  label,
+  title,
+  sub,
+  stacked,
+  className,
+}: {
+  index: string
+  label: string
+  title: string
+  sub?: string
+  stacked?: boolean
+  className?: string
+}) {
   return (
-    <>
-      <h2 className="text-center text-[clamp(30px,4vw,42px)] leading-tight font-bold">{title}</h2>
-      {sub && (
-        <p className="mx-auto mt-3.5 max-w-[620px] text-center text-[17px] text-muted">{sub}</p>
+    <div
+      className={cn(
+        'grid gap-5',
+        !stacked && 'lg:grid-cols-[1fr_minmax(0,400px)] lg:items-end lg:gap-16',
+        className,
       )}
-    </>
+    >
+      <div>
+        <p className="font-mono text-[13px] tracking-[0.08em] text-accent uppercase">
+          {index} · {label}
+        </p>
+        <h2 className="mt-4 text-[clamp(32px,4.6vw,52px)] leading-[1.08] font-bold tracking-[-0.03em] text-balance">
+          {title}
+        </h2>
+      </div>
+      {sub && <p className="max-w-[520px] text-[17px] text-pretty text-muted">{sub}</p>}
+    </div>
   )
 }

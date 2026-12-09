@@ -59,7 +59,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
-    scroll-padding-top: 72px;
+    scroll-padding-top: 88px;
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
@@ -81,6 +81,27 @@
   background:
     radial-gradient(520px 300px at 30% 30%, rgb(31 184 162 / 0.18), transparent 70%),
     radial-gradient(520px 300px at 70% 25%, rgb(85 82 230 / 0.2), transparent 70%);
+}
+
+/* The sound-on bars on the hero film's sound button. Here, not inline: the CSP blocks <style>. */
+@keyframes sound-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* The hero's loop line when the demo stands in for the film: one sweep per 9 s demo loop. */
+@keyframes loop-line {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

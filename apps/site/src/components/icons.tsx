@@ -64,6 +64,12 @@ export const icons = {
       <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
     </Line>
   ),
+  soundOff: (
+    <Line>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="m16 9.5 5 5M21 9.5l-5 5" />
+    </Line>
+  ),
   lock: (
     <Line>
       <rect x="5" y="10" width="14" height="10" rx="2" />

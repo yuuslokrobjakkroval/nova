@@ -37,12 +37,21 @@ line width.
 ## Layout of the code
 
 - `src/App.tsx`: the page, one function per section (`Nav`, `Hero`, `Outputs`, `Features`, `HowItWorks`,
-  `Requirements`, `Faq`, `FinalCta`, `Footer`).
+  `Requirements`, `Faq`, `FinalCta`, `Footer`). The look follows the film hero: a compact nav bar floating
+  over it, left-aligned numbered section headings, and content separated by hairline `border-border` rules
+  rather than boxed in cards.
 - `src/content.tsx`: all the copy for features, outputs, steps and FAQ. Edit text here, not in `App.tsx`.
 - `src/components/ui.tsx`: `ButtonLink` (anchor styled with HeroUI `buttonVariants`), `DownloadButton`,
-  `PlatformChip` (HeroUI `Chip`), `CopyButton` (HeroUI `Button`), `SectionTitle`.
+  `PlatformChip` (HeroUI `Chip`), `CopyButton` (HeroUI `Button`), `SectionHeader` (numbered label, large
+  left-aligned title, optional context line; `stacked` when it sits in its own column).
 - `src/components/icons.tsx`: the line icons (24×24, stroke 1.8, round joins) and the Windows/GitHub logos.
-- `src/components/Demo.tsx` + `demo.css`: the hero animation. A mock editor (`Screen`) is rendered three times:
+- `src/components/FilmHero.tsx`: the hero: headline, copy and buttons, then a wide stage playing a muted film loop
+  with a sound button and a loop line (adapted from the shadcncraft `hero-48` block, rebuilt with HeroUI and our
+  tokens rather than installed with the shadcn CLI). The film is `public/hero.mp4` with an optional
+  `public/hero.jpg` poster; until it exists (or if it fails to load) the stage plays the `Demo` animation, with
+  the loop line on the demo's 9 s clock. Keep the film on this
+  origin (the CSP allows only `'self'` for media).
+- `src/components/Demo.tsx` + `demo.css`: the hero animation (the film's stand-in). A mock editor (`Screen`) is rendered three times:
   the 16:9 recording, and inside the phone a blurred background copy and a zooming "camera" copy. All three
   mount together, so their 9 s CSS animations stay in step. The mock is sized in container query units (`cqw`) so
   each copy scales with its frame. The camera keyframes (`@keyframes cam`) are computed from the click points

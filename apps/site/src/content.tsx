@@ -57,18 +57,18 @@ export const features: { icon: ReactNode; title: string; text: ReactNode }[] = [
 export const outputs = [
   {
     platform: 'tiktok',
-    lead: '1080×1920',
-    text: ' vertical, zoomed on the action, captions burned in, long videos split into parts.',
+    stat: '1080×1920',
+    text: 'Vertical, zoomed on the action, captions burned in, long videos split into parts.',
   },
   {
     platform: 'youtube',
-    lead: 'Up to 1440p',
-    text: ' so YouTube serves its sharper codecs, with chapters and an .srt file.',
+    stat: 'Up to 1440p',
+    text: 'High enough that YouTube serves its sharper codecs. Comes with chapters and an .srt file.',
   },
   {
     platform: 'discord',
-    lead: 'Fits the upload limit',
-    text: ' (10 MB by default) at the best quality that still looks watchable.',
+    stat: '10 MB',
+    text: 'Fits the upload limit, 10 MB by default, at the best quality that still looks watchable.',
   },
 ] as const
 
