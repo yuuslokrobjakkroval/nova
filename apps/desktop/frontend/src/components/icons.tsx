@@ -119,6 +119,12 @@ import {
   ZoomInAreaIcon,
   Timer02Icon,
   ViewOffIcon,
+  LibraryIcon,
+  GridViewIcon,
+  HardDriveIcon,
+  FolderVideoIcon,
+  PlayCircleIcon,
+  SortingDownIcon,
 } from "@hugeicons/core-free-icons";
 
 export type IconProps = Omit<HugeiconsProps, "icon" | "ref">;
@@ -254,6 +260,13 @@ export const XCircle = make(CancelCircleIcon, "XCircle");
 export const Timer = make(Timer02Icon, "Timer");
 export const EyeOff = make(ViewOffIcon, "EyeOff");
 export const ZoomIn = make(ZoomInAreaIcon, "ZoomIn");
+export const Library = make(LibraryIcon, "Library");
+export const LayoutGrid = make(GridViewIcon, "LayoutGrid");
+export const HardDrive = make(HardDriveIcon, "HardDrive");
+export const FolderVideo = make(FolderVideoIcon, "FolderVideo");
+export const PlayCircle = make(PlayCircleIcon, "PlayCircle");
+export const ArrowDownWideNarrow = make(SortingDownIcon, "ArrowDownWideNarrow");
+
 
 export const CheckIcon = Check;
 export const ChevronDownIcon = ChevronDown;

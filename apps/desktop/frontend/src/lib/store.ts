@@ -158,7 +158,7 @@ export interface Caps {
   whisper: boolean;
 }
 
-export type Page = "record" | "edit" | "queue" | "tracker" | "watch" | "system";
+export type Page = "library" | "record" | "edit" | "queue" | "tracker" | "watch" | "system";
 
 interface Store {
   page: Page;
@@ -204,7 +204,7 @@ interface Store {
 }
 
 export const useStore = create<Store>((set, get) => ({
-  page: isDesktop ? "record" : "queue",
+  page: isDesktop ? "library" : "queue",
   settings: loadSettings(),
   ui: load("scaler.ui", DEFAULT_UI),
   jobs: {},

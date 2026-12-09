@@ -1,4 +1,4 @@
-import { Circle, Clapperboard, Cpu, ListVideo, Loader2, Moon, Server, Sparkles, Sun } from "@/components/icons";
+import { Circle, Clapperboard, Cpu, Library, ListVideo, Loader2, Moon, Server, Sparkles, Sun } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -20,6 +20,7 @@ interface NavDef {
 
 const NAV: NavDef[] = isDesktop
   ? [
+      { page: "library", icon: <Library />, label: "Library" },
       { page: "record", icon: <Circle />, label: "Record" },
       { page: "edit", icon: <Clapperboard />, label: "Edit" },
       { page: "system", icon: <Cpu />, label: "System" },

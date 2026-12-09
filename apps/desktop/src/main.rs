@@ -6,6 +6,7 @@
 
 mod bar;
 mod editor;
+mod library;
 mod record;
 mod watch;
 
@@ -295,6 +296,7 @@ fn main() {
         )
         .manage(record::Rec::default())
         .manage(editor::EditorState::default())
+        .manage(library::LibraryState::default())
         .setup(|a| {
             // Another program (or a second Scaler) may own the hotkey: record without it then.
             {
@@ -402,6 +404,9 @@ fn main() {
             editor::editor_peaks,
             editor::editor_save,
             editor::editor_proxy,
+            library::library_list,
+            library::library_thumb,
+            library::library_trash,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the NovaScreen app");

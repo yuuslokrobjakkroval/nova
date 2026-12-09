@@ -23,6 +23,8 @@ import { fail, runDoctor, useStore } from "@/lib/store";
 import type { JobView } from "@/lib/types";
 import { checkForUpdate, loadVersion, watchForUpdates } from "@/lib/updater";
 import { addFiles, connectEvents, loadJobs, uploadsBusy } from "@/lib/web";
+import { LibraryPage } from "@/pages/library";
+import { subscribeLibrary } from "@/lib/library";
 import { LoginPage } from "@/pages/login";
 import { EditPage } from "@/pages/edit";
 import { QueuePage } from "@/pages/queue";
@@ -69,6 +71,7 @@ function useDesktop(onConfirmClose: () => void) {
       }),
       on("confirm-close", onConfirmClose),
       ...subscribeRecorder(),
+      ...subscribeLibrary(),
     ];
 
     if (!booted) {
@@ -202,6 +205,7 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <MobileHeader />
         <main className="flex min-h-0 min-w-0 flex-1">
+          {page === "library" && isDesktop && <LibraryPage />}
           {page === "record" && isDesktop && <RecordPage />}
           {page === "edit" && isDesktop && <EditPage />}
           {page === "queue" && !isDesktop && <QueuePage />}

@@ -27,7 +27,8 @@
           "**/*.mkv",
           "**/*.mov",
           "**/*.webm",
-          "**/*.m4v"
+          "**/*.m4v",
+          "$APPCACHE/thumbs/*.jpg"
         ]
       }
     }
